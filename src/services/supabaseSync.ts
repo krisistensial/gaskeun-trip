@@ -486,7 +486,8 @@ export function subscribeToTripPresence(
 }
 
 export interface CloudPushResult {
-  status: 'synced' | 'queued' | 'local';
+  status: 'synced' | 'queued' | 'local' | 'conflict';
+  remoteTrip?: SharedTrip;
   errorMessage?: string;
 }
 
@@ -494,12 +495,17 @@ export interface PushTripDeps {
   client?: SupabaseClient | null;
   isOnline?: boolean;
   enqueue?: typeof enqueueOfflineMutation;
+  persistShared?: (trip: SharedTrip) => Promise<void>;
+  /** Local `updatedAt` that this mutation was derived from; blocks stale devices from clobbering newer cloud data */
+  expectedUpdatedAt?: string;
+  /** Set true ONLY for intentional restores (e.g. JSON backup import) */
+  allowStaleOverwrite?: boolean;
 }
 
 /**
  * Pushes a Layer-1 shared trip mutation via `create_or_mutate_trip` RPC (with automatic
- * direct-upsert fallback if RPC is missing). Surfaces real diagnostic `errorMessage`
- * on cloud errors instead of silently swallowing them.
+ * direct-upsert fallback if RPC is missing). Includes optimistic concurrency protection
+ * (`expectedUpdatedAt`) so a stale/cached device can NEVER overwrite a newer cloud snapshot.
  */
 export async function pushOrQueueSharedTrip(
   trip: SharedTrip,
@@ -510,6 +516,7 @@ export async function pushOrQueueSharedTrip(
 
   const sanitized = normalizeSharedTripPayload(trip);
   const enqueueFn = deps?.enqueue ?? enqueueOfflineMutation;
+  const persistSharedFn = deps?.persistShared ?? saveSharedTrip;
 
   const queueMutation = async () => {
     try {
@@ -534,6 +541,41 @@ export async function pushOrQueueSharedTrip(
   }
 
   try {
+    // Anti-stale-overwrite guard: if the caller provided the local `updatedAt` they mutated from,
+    // verify Supabase does not already hold a strictly newer snapshot before writing.
+    if (deps?.expectedUpdatedAt && !deps?.allowStaleOverwrite) {
+      const expectedMs = parseTimestampMs(deps.expectedUpdatedAt);
+      if (expectedMs > 0 && typeof client.from === 'function') {
+        const currentRemote = await selectSharedTripRow(client, sanitized.code);
+        if (!currentRemote.error && currentRemote.row?.payload) {
+          const remoteRaw = currentRemote.row.payload as SharedTrip;
+          if (remoteRaw.id && remoteRaw.code) {
+            const normalizedRemote = normalizeSharedTripPayload(
+              remoteRaw,
+              currentRemote.row.updated_at,
+            );
+            const remoteMs = parseTimestampMs(normalizedRemote.updatedAt);
+            if (remoteMs > expectedMs) {
+              const persisted = await applyRemoteSharedTrip(
+                normalizedRemote,
+                persistSharedFn,
+                currentRemote.row.updated_at,
+              );
+              console.warn(
+                '[GASKEUN Sync] Blocked stale write — cloud snapshot is newer than local base',
+                { expectedUpdatedAt: deps.expectedUpdatedAt, remoteUpdatedAt: persisted.updatedAt },
+              );
+              return {
+                status: 'conflict',
+                remoteTrip: persisted,
+                errorMessage: 'Newer cloud version found — synced latest data instead of overwriting',
+              };
+            }
+          }
+        }
+      }
+    }
+
     const writeRes = await writeSharedTripToCloud(client, sanitized);
     if (!writeRes.ok) {
       const errorMessage = formatSupabaseError(writeRes.error);
@@ -552,7 +594,7 @@ export async function pushOrQueueSharedTrip(
 
 /**
  * Flushes queued offline Layer-1 mutations sequentially once the device
- * regains connectivity.
+ * regains connectivity. Drops stale queued items if Supabase already holds a newer snapshot.
  */
 export async function flushOfflineMutationQueue(): Promise<number> {
   const client = getSupabaseClient();
@@ -567,6 +609,18 @@ export async function flushOfflineMutationQueue(): Promise<number> {
     if (item.entity === 'trip' && item.action === 'upsert') {
       const payload = normalizeSharedTripPayload(item.payload as SharedTrip);
       try {
+        const currentRemote = await selectSharedTripRow(client, payload.code);
+        if (!currentRemote.error && currentRemote.row?.payload) {
+          const remoteRaw = currentRemote.row.payload as SharedTrip;
+          const normalizedRemote = normalizeSharedTripPayload(
+            remoteRaw,
+            currentRemote.row.updated_at,
+          );
+          if (parseTimestampMs(normalizedRemote.updatedAt) > parseTimestampMs(payload.updatedAt)) {
+            await clearOfflineQueueItem(item.id);
+            continue;
+          }
+        }
         const writeRes = await writeSharedTripToCloud(client, payload);
         if (writeRes.ok) {
           await clearOfflineQueueItem(item.id);

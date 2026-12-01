@@ -259,4 +259,57 @@ describe('Dual-Layer Isolation & Cross-Device Layer-1 Sync', () => {
     warnSpy.mockRestore();
     errSpy.mockRestore();
   });
+
+  it('blocks stale-device overwrites when Supabase already has a strictly newer updated_at, unless allowStaleOverwrite is true', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const newerCloudTrip: SharedTrip = {
+      ...pilotTrip,
+      title: 'Cloud Latest Crew Names',
+      updatedAt: '2026-11-30T14:00:00.000Z',
+    };
+    const staleLocalTrip: SharedTrip = {
+      ...pilotTrip,
+      title: 'Old Cached Snapshot',
+      updatedAt: '2026-12-01T09:11:03.581Z',
+    };
+
+    const maybeSingle = vi.fn().mockResolvedValue({
+      data: { payload: newerCloudTrip, updated_at: '2026-11-30T14:00:00.000Z' },
+      error: null,
+    });
+    const eq = vi.fn().mockReturnValue({ maybeSingle });
+    const ilike = vi.fn().mockReturnValue({ maybeSingle });
+    const select = vi.fn().mockReturnValue({ eq, ilike });
+    const rpc = vi.fn().mockResolvedValue({ error: null });
+    const client = {
+      from: vi.fn().mockReturnValue({ select }),
+      rpc,
+    } as unknown as SupabaseClient;
+
+    const persistMock = vi.fn().mockResolvedValue(undefined);
+    const conflictRes = await pushOrQueueSharedTrip(staleLocalTrip, {
+      client,
+      isOnline: true,
+      expectedUpdatedAt: '2026-11-24T08:00:00.000Z',
+      persistShared: persistMock,
+    });
+
+    expect(conflictRes.status).toBe('conflict');
+    expect(conflictRes.remoteTrip?.title).toBe('Cloud Latest Crew Names');
+    expect(rpc).not.toHaveBeenCalled();
+    expect(persistMock).toHaveBeenCalledTimes(1);
+
+    // Intentional JSON backup restore with allowStaleOverwrite: true succeeds
+    const forceRes = await pushOrQueueSharedTrip(staleLocalTrip, {
+      client,
+      isOnline: true,
+      expectedUpdatedAt: '2026-11-24T08:00:00.000Z',
+      allowStaleOverwrite: true,
+      persistShared: persistMock,
+    });
+    expect(forceRes.status).toBe('synced');
+    expect(rpc).toHaveBeenCalledTimes(1);
+
+    warnSpy.mockRestore();
+  });
 });

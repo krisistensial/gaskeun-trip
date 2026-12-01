@@ -286,6 +286,7 @@ export default function App() {
   const radarChannelRef = useRef<CrewRadarController | null>(null);
   const useSharedTripChatFallbackRef = useRef(false);
   const lastAutoPullMsRef = useRef<number>(0);
+  const cloudSyncedTripCodeRef = useRef<string | null>(null);
   const chatMessagesRef = useRef<ChatMessage[]>(chatMessages);
   chatMessagesRef.current = chatMessages;
   const chatLastReadIsoRef = useRef<string>(chatLastReadIso);
@@ -391,12 +392,14 @@ export default function App() {
           force: options?.force,
         });
         if (res.status === 'updated' && res.trip) {
+          cloudSyncedTripCodeRef.current = res.trip.code.trim().toUpperCase();
           setActiveTrip(res.trip);
           setLastSyncedAt(res.syncedAt);
           setLastSyncError(null);
           void listSharedTrips().then(setSavedTrips);
           if (options?.notify) showToast('Synced latest trip updates', 'success');
         } else if (res.status === 'up-to-date') {
+          cloudSyncedTripCodeRef.current = tripCode.trim().toUpperCase();
           setLastSyncedAt(res.syncedAt);
           setLastSyncError(null);
           if (options?.notify) showToast('Already up to date', 'info');
@@ -439,7 +442,10 @@ export default function App() {
             setJoinedTripCodes(recordJoinedTripCode(matched.code));
             setActiveTrip(matched);
             setLocalData(local);
-            if (remoteMatched) setLastSyncedAt(new Date().toISOString());
+            if (remoteMatched) {
+              cloudSyncedTripCodeRef.current = matched.code.trim().toUpperCase();
+              setLastSyncedAt(new Date().toISOString());
+            }
             if (local.activeMemberId) {
               saveActiveSession({
                 tripCode: matched.code,
@@ -468,6 +474,7 @@ export default function App() {
               local.activeMemberId === memberId
                 ? local
                 : await setActiveMemberLocal(restored.id, memberId);
+            cloudSyncedTripCodeRef.current = null;
             setJoinedTripCodes(recordJoinedTripCode(restored.code));
             setActiveTrip(restored);
             setLocalData(syncedLocal);
@@ -1283,16 +1290,18 @@ export default function App() {
           mergeChatReadReceipts(prev, { [activeMemberId]: nextReceipt }),
         );
         chatChannelRef.current?.sendSeenReceipt(nextReceipt);
-        handleUpdateTrip(
-          (prev) => ({
-            ...prev,
-            chatReadReceipts: mergeChatReadReceipts(prev.chatReadReceipts, {
-              [activeMemberId]: nextReceipt,
+        if (cloudSyncedTripCodeRef.current === code.trim().toUpperCase()) {
+          handleUpdateTrip(
+            (prev) => ({
+              ...prev,
+              chatReadReceipts: mergeChatReadReceipts(prev.chatReadReceipts, {
+                [activeMemberId]: nextReceipt,
+              }),
             }),
-          }),
-          undefined,
-          { skipLog: true },
-        );
+            undefined,
+            { skipLog: true },
+          );
+        }
       }
     }
   }, [activeMemberId, chatMessages, chatReadReceipts]);
@@ -1340,6 +1349,7 @@ export default function App() {
       name: activeMemberName,
     };
     setActiveTrip((prev) => {
+      const baseUpdatedAt = prev.updatedAt;
       const nowIso = new Date().toISOString();
       const updatedBody = updater(prev);
       const next: SharedTrip = {
@@ -1351,11 +1361,21 @@ export default function App() {
       };
       void saveSharedTrip(next)
         .then(() => listSharedTrips().then(setSavedTrips))
-        .then(() => pushOrQueueSharedTrip(next))
+        .then(() => pushOrQueueSharedTrip(next, { expectedUpdatedAt: baseUpdatedAt }))
         .then((res) => {
           if (res.status === 'synced') {
+            cloudSyncedTripCodeRef.current = next.code.trim().toUpperCase();
             setLastSyncedAt(new Date().toISOString());
             setLastSyncError(null);
+          } else if (res.status === 'conflict' && res.remoteTrip) {
+            cloudSyncedTripCodeRef.current = res.remoteTrip.code.trim().toUpperCase();
+            setActiveTrip(res.remoteTrip);
+            setLastSyncedAt(new Date().toISOString());
+            setLastSyncError(null);
+            void listSharedTrips().then(setSavedTrips);
+            if (!options?.skipLog) {
+              showToast('Synced newer cloud data — please re-apply your change', 'info');
+            }
           } else if (res.status === 'queued' && res.errorMessage) {
             setLastSyncError(res.errorMessage);
             console.error('[GASKEUN Sync] Cloud push failed:', res.errorMessage);
@@ -1418,16 +1438,19 @@ export default function App() {
       mergeChatDeliveryReceipts(prev, { [memberId]: nextReceipt }),
     );
     chatChannelRef.current?.sendDeliveredReceipt(nextReceipt);
-    handleUpdateTrip(
-      (prev) => ({
-        ...prev,
-        chatDeliveryReceipts: mergeChatDeliveryReceipts(prev.chatDeliveryReceipts, {
-          [memberId]: nextReceipt,
+    const activeCode = activeTripRef.current.code.trim().toUpperCase();
+    if (activeCode && cloudSyncedTripCodeRef.current === activeCode) {
+      handleUpdateTrip(
+        (prev) => ({
+          ...prev,
+          chatDeliveryReceipts: mergeChatDeliveryReceipts(prev.chatDeliveryReceipts, {
+            [memberId]: nextReceipt,
+          }),
         }),
-      }),
-      undefined,
-      { skipLog: true },
-    );
+        undefined,
+        { skipLog: true },
+      );
+    }
   };
 
   flushPendingChatRef.current = async (code: string) => {
@@ -1481,9 +1504,12 @@ export default function App() {
     if (!found) return false;
 
     if (remote) {
+      cloudSyncedTripCodeRef.current = remote.code.trim().toUpperCase();
       setLastSyncedAt(new Date().toISOString());
       const refreshed = await listSharedTrips();
       setSavedTrips(refreshed);
+    } else {
+      cloudSyncedTripCodeRef.current = null;
     }
 
     const local = await getLocalPersonal(found.id);
@@ -1552,6 +1578,7 @@ export default function App() {
   };
 
   const handleLeaveTrip = () => {
+    cloudSyncedTripCodeRef.current = null;
     clearActiveSession();
     pwaHistory.clearAll();
     setActiveRouteTarget(null);
@@ -1713,12 +1740,24 @@ export default function App() {
 
   const confirmImportJson = async () => {
     if (!pendingImportTrip) return;
-    await saveSharedTrip(pendingImportTrip);
+    const restored: SharedTrip = {
+      ...pendingImportTrip,
+      updatedAt: new Date().toISOString(),
+    };
+    await saveSharedTrip(restored);
     const all = await listSharedTrips();
     setSavedTrips(all);
-    setActiveTrip(pendingImportTrip);
+    setActiveTrip(restored);
     setPendingImportTrip(null);
-    showToast('Shared trip updated — personal data stayed untouched', 'success');
+    const pushRes = await pushOrQueueSharedTrip(restored, { allowStaleOverwrite: true });
+    if (pushRes.status === 'synced') {
+      cloudSyncedTripCodeRef.current = restored.code.trim().toUpperCase();
+      setLastSyncedAt(new Date().toISOString());
+      setLastSyncError(null);
+      showToast('Backup restored & synced to cloud', 'success');
+    } else {
+      showToast('Shared trip updated locally — personal data stayed untouched', 'success');
+    }
   };
 
   const persistChatMutation = (nextMessages: ChatMessage[], remoteWork: () => Promise<{ tableMissing?: boolean }>) => {
