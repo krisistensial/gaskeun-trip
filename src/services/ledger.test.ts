@@ -109,15 +109,16 @@ describe('Ledger Calculator — Solo–Jogja Pilot & Anti-Double-Deduction', () 
     expect(finalSummary.pendingReimburseItems).toHaveLength(0);
   });
 
-  it('formats Indonesian IDR & compact labels cleanly (dot thousands, comma decimals, rb/jt/M)', () => {
+  it('formats Indonesian IDR with exact unrounded amounts (dot thousands, never rounded to rb/jt/M)', () => {
     expect(formatIDRNumber(3_367_500)).toBe('3.367.500');
     expect(formatIDR(3_367_500)).toBe('Rp 3.367.500');
     expect(formatIDR(-50_000)).toBe('-Rp 50.000');
-    expect(formatCompactIDR(2_355_000)).toBe('Rp 2,36 jt');
-    expect(formatCompactIDR(1_000_000)).toBe('Rp 1 jt');
-    expect(formatCompactIDR(555_000)).toBe('Rp 555 rb');
-    expect(formatCompactIDR(33_500)).toBe('Rp 33,5 rb');
-    expect(formatCompactIDR(1_250_000_000)).toBe('Rp 1,25 M');
+    expect(formatCompactIDR(2_355_000)).toBe('Rp 2.355.000');
+    expect(formatCompactIDR(1_000_000)).toBe('Rp 1.000.000');
+    expect(formatCompactIDR(555_000)).toBe('Rp 555.000');
+    expect(formatCompactIDR(33_500)).toBe('Rp 33.500');
+    expect(formatCompactIDR(1_250_000_000)).toBe('Rp 1.250.000.000');
+    expect(formatCompactIDR(-2_355_000)).toBe('-Rp 2.355.000');
   });
 
   it('reconciles Combined Treasury & multi-source Budget Pockets with zero double counting', () => {

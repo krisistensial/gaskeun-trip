@@ -1028,7 +1028,7 @@
 }
 
 .bar-col {
-  flex: 0 0 54px;
+  flex: 0 0 66px;
   scroll-snap-align: start;
   display: flex;
   flex-direction: column;
@@ -1038,8 +1038,11 @@
 
 .bar-col__amt {
   font-family: var(--font-display);
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
 

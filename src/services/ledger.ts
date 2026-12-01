@@ -448,35 +448,9 @@ export function formatIDR(amount: number): string {
 }
 
 /**
- * Formats compact IDR using Indonesian decimal comma & unit suffixes:
- * - `Rp 1,25 M` (miliar), `Rp 3,37 jt` (juta), `Rp 33,5 rb` (ribu), `Rp 500`.
+ * Formats IDR with exact unrounded Rupiah precision (e.g. `Rp 2.355.000`, `Rp 33.500`).
+ * Never abbreviates or rounds into `rb`/`jt`/`M` so balances & amounts stay exact everywhere.
  */
 export function formatCompactIDR(amount: number): string {
-  const sign = amount < 0 ? '-' : '';
-  const abs = Math.abs(Number.isFinite(amount) ? amount : 0);
-  if (abs >= 1_000_000_000) {
-    const rounded = Math.round((abs / 1_000_000_000) * 100) / 100;
-    const label = (Number.isInteger(rounded)
-      ? String(rounded)
-      : rounded.toFixed(2).replace(/\.?0+$/, '')
-    ).replace('.', ',');
-    return `${sign}Rp ${label} M`;
-  }
-  if (abs >= 1_000_000) {
-    const rounded = Math.round((abs / 1_000_000) * 100) / 100;
-    const label = (Number.isInteger(rounded)
-      ? String(rounded)
-      : rounded.toFixed(2).replace(/\.?0+$/, '')
-    ).replace('.', ',');
-    return `${sign}Rp ${label} jt`;
-  }
-  if (abs >= 1_000) {
-    const rounded = Math.round((abs / 1_000) * 10) / 10;
-    const label = (Number.isInteger(rounded)
-      ? String(rounded)
-      : rounded.toFixed(1).replace(/\.0$/, '')
-    ).replace('.', ',');
-    return `${sign}Rp ${label} rb`;
-  }
-  return `${sign}Rp ${Math.round(abs)}`;
+  return formatIDR(amount);
 }
