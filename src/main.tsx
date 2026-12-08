@@ -20,10 +20,29 @@ import './styles/global.css';
 import App from './App';
 import { initPwaInstallCapture } from './services/pwaInstall';
 
-initPwaInstallCapture();
+function redirectLegacyOriginIfNeeded(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.location.hostname === 'krisistensial.github.io') {
+    if ('serviceWorker' in navigator) {
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+    }
+    window.location.replace(
+      'https://gaskeun-trip.vercel.app/' + window.location.search + window.location.hash,
+    );
+    return true;
+  }
+  return false;
+}
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+if (!redirectLegacyOriginIfNeeded()) {
+  initPwaInstallCapture();
+
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}

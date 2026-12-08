@@ -41,7 +41,7 @@ create policy "Allow public update shared_trips"
   using (true)
   with check (length(trim(trip_code)) >= 3);
 
--- Server-side PIN-verified upsert RPC (primary write path)
+-- Server-side PIN-verified upsert RPC (primary write path) with monotonic `revision` guard
 create or replace function public.create_or_mutate_trip(
   p_code text,
   p_pin_hash text,
@@ -55,34 +55,81 @@ as $$
 declare
   v_code text := upper(trim(p_code));
   v_existing_hash text;
+  v_existing_payload jsonb;
+  v_existing_rev bigint := 0;
+  v_incoming_rev bigint := 0;
+  v_force_restore boolean := false;
+  v_clean_payload jsonb;
+  v_now timestamptz := now();
 begin
   if length(v_code) < 3 then
     raise exception 'Invalid trip_code';
   end if;
 
-  select edit_pin_hash into v_existing_hash
+  select edit_pin_hash, payload
+    into v_existing_hash, v_existing_payload
   from public.shared_trips
-  where upper(trim(trip_code)) = v_code;
+  where upper(trim(trip_code)) = v_code
+  for update;
+
+  v_force_restore := coalesce((p_payload->>'forceRestore')::boolean, false);
+  v_clean_payload := p_payload - 'forceRestore';
+
+  if (v_clean_payload->>'revision') ~ '^\d+$' then
+    v_incoming_rev := (v_clean_payload->>'revision')::bigint;
+  end if;
 
   if v_existing_hash is null then
+    if v_incoming_rev < 1 then
+      v_incoming_rev := 1;
+      v_clean_payload := jsonb_set(v_clean_payload, '{revision}', to_jsonb(v_incoming_rev), true);
+    end if;
+
     insert into public.shared_trips (trip_code, edit_pin_hash, payload, updated_at)
-    values (v_code, p_pin_hash, p_payload, now());
+    values (v_code, p_pin_hash, v_clean_payload, v_now);
   else
     if v_existing_hash <> p_pin_hash then
       raise exception 'Invalid crew edit PIN';
     end if;
 
+    if (v_existing_payload->>'revision') ~ '^\d+$' then
+      v_existing_rev := (v_existing_payload->>'revision')::bigint;
+    end if;
+
+    if not v_force_restore then
+      -- Once a trip tracks monotonic revisions (v_existing_rev > 0), strictly reject
+      -- stale or unversioned clients (such as an outdated cached origin sending revision = 0).
+      if v_existing_rev > 0 and v_incoming_rev <= v_existing_rev then
+        raise exception 'STALE_REVISION: cloud revision % is newer than incoming %', v_existing_rev, v_incoming_rev;
+      end if;
+    end if;
+
+    if v_incoming_rev <= v_existing_rev then
+      v_incoming_rev := v_existing_rev + 1;
+      v_clean_payload := jsonb_set(v_clean_payload, '{revision}', to_jsonb(v_incoming_rev), true);
+    end if;
+
     update public.shared_trips
-    set payload = p_payload,
-        updated_at = now()
+    set payload = v_clean_payload,
+        updated_at = v_now
     where upper(trim(trip_code)) = v_code;
   end if;
 
-  return jsonb_build_object('ok', true, 'trip_code', v_code, 'updated_at', now());
+  return jsonb_build_object(
+    'ok', true,
+    'trip_code', v_code,
+    'revision', v_incoming_rev,
+    'updated_at', v_now
+  );
 end;
 $$;
 
 grant execute on function public.create_or_mutate_trip(text, text, jsonb) to anon, authenticated;
+
+-- Initialize monotonic `revision` on existing trips that do not have one yet
+update public.shared_trips
+set payload = jsonb_set(payload, '{revision}', '1'::jsonb, true)
+where not (payload ? 'revision');
 
 -- Enable Supabase Realtime (`postgres_changes`) on `public.shared_trips` idempotently
 do $$

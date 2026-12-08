@@ -444,6 +444,8 @@ export interface SharedTrip {
   chatWallpaper?: ChatWallpaperConfig;
   /** Foreground Live GPS & 1-Tap Convoy Check-In Pins keyed by memberId */
   crewLivePins?: Record<string, CrewLivePin>;
+  /** Monotonic integer revision incremented on every shared edit (clock-skew-proof sync guard) */
+  revision?: number;
   updatedAt: string;
 }
 

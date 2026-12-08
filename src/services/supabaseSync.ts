@@ -31,10 +31,22 @@ export function getSupabaseClient(): SupabaseClient | null {
   return cachedClient;
 }
 
+const CLOCK_SKEW_TOLERANCE_MS = 5_000;
+
 function parseTimestampMs(iso?: string): number {
   if (!iso) return 0;
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : 0;
+}
+
+export function parseTripRevision(trip?: { revision?: unknown } | null): number {
+  if (!trip || typeof trip.revision !== 'number') return 0;
+  if (!Number.isFinite(trip.revision) || trip.revision < 0) return 0;
+  return Math.floor(trip.revision);
+}
+
+export function isStaleRevisionError(error: unknown): boolean {
+  return formatSupabaseError(error).toUpperCase().includes('STALE_REVISION');
 }
 
 /**
@@ -101,15 +113,21 @@ export function normalizeSharedTripPayload(
     rowMs > payloadMs && rowUpdatedAt
       ? rowUpdatedAt
       : trip.updatedAt || rowUpdatedAt || new Date().toISOString();
+  const rev = parseTripRevision(trip);
+  const { forceRestore: _stripForce, ...cleanTrip } = trip as SharedTrip & {
+    forceRestore?: boolean;
+  };
+  void _stripForce;
 
   return {
-    ...trip,
-    code: trip.code.trim().toUpperCase(),
+    ...cleanTrip,
+    code: cleanTrip.code.trim().toUpperCase(),
     coverPhotoUrl: sharedCover,
     heroCoverUrl: sharedCover,
-    transactions: Array.isArray(trip.transactions)
-      ? trip.transactions.filter((tx) => tx.pocket !== 'personal')
+    transactions: Array.isArray(cleanTrip.transactions)
+      ? cleanTrip.transactions.filter((tx) => tx.pocket !== 'personal')
       : [],
+    ...(rev > 0 ? { revision: rev } : {}),
     updatedAt: resolvedUpdatedAt,
   };
 }
@@ -128,6 +146,13 @@ export function shouldApplyRemoteTrip(
   if (options?.force) return true;
   if (!localTrip) return true;
 
+  const remoteRev = parseTripRevision(remoteTrip);
+  const localRev = parseTripRevision(localTrip);
+
+  // Monotonic integer revision comparison is 100% immune to phone-vs-server clock skew
+  if (remoteRev > localRev) return true;
+  if (localRev > remoteRev) return false;
+
   const remoteMs = parseTimestampMs(remoteTrip.updatedAt);
   const localMs = parseTimestampMs(localTrip.updatedAt);
 
@@ -139,7 +164,11 @@ export function shouldApplyRemoteTrip(
       localTrip.coverPhotoUrl !== remoteTrip.coverPhotoUrl ||
       localTrip.heroCoverUrl !== remoteTrip.heroCoverUrl ||
       localTrip.itinerary.length !== remoteTrip.itinerary.length ||
-      (localTrip.contentIdeas?.length ?? 0) !== (remoteTrip.contentIdeas?.length ?? 0)
+      localTrip.transactions.length !== remoteTrip.transactions.length ||
+      (localTrip.budgetPockets?.length ?? 0) !== (remoteTrip.budgetPockets?.length ?? 0) ||
+      localTrip.members.length !== remoteTrip.members.length ||
+      (localTrip.contentIdeas?.length ?? 0) !== (remoteTrip.contentIdeas?.length ?? 0) ||
+      localTrip.editLog?.[0]?.id !== remoteTrip.editLog?.[0]?.id
     );
   }
 
@@ -199,18 +228,34 @@ async function selectSharedTripRow(
 async function writeSharedTripToCloud(
   client: SupabaseClient,
   sanitized: SharedTrip,
-): Promise<{ ok: true } | { ok: false; error: unknown }> {
+  options?: { forceRestore?: boolean },
+): Promise<
+  | { ok: true; serverUpdatedAt?: string; serverRevision?: number }
+  | { ok: false; error: unknown }
+> {
   const cleanCode = sanitized.code.toUpperCase();
+  const rpcPayload = options?.forceRestore
+    ? { ...sanitized, forceRestore: true }
+    : sanitized;
 
   // Primary write path: server-verified PIN RPC (`create_or_mutate_trip`)
   const rpcRes = await client.rpc('create_or_mutate_trip', {
     p_code: cleanCode,
     p_pin_hash: sanitized.crewPinHash,
-    p_payload: sanitized,
+    p_payload: rpcPayload,
   });
 
   if (!rpcRes.error) {
-    return { ok: true };
+    const data = rpcRes.data as { updated_at?: unknown; revision?: unknown } | null | undefined;
+    const serverUpdatedAt =
+      typeof data?.updated_at === 'string' && data.updated_at.trim()
+        ? data.updated_at
+        : undefined;
+    const serverRevision =
+      typeof data?.revision === 'number' && Number.isFinite(data.revision) && data.revision > 0
+        ? Math.floor(data.revision)
+        : undefined;
+    return { ok: true, serverUpdatedAt, serverRevision };
   }
 
   // Fallback path if RPC function is not deployed yet: direct upsert using RLS policies
@@ -488,6 +533,10 @@ export function subscribeToTripPresence(
 export interface CloudPushResult {
   status: 'synced' | 'queued' | 'local' | 'conflict';
   remoteTrip?: SharedTrip;
+  /** Authoritative server timestamp returned by Supabase after a successful write */
+  serverUpdatedAt?: string;
+  /** Authoritative monotonic revision persisted in Supabase */
+  serverRevision?: number;
   errorMessage?: string;
 }
 
@@ -496,7 +545,9 @@ export interface PushTripDeps {
   isOnline?: boolean;
   enqueue?: typeof enqueueOfflineMutation;
   persistShared?: (trip: SharedTrip) => Promise<void>;
-  /** Local `updatedAt` that this mutation was derived from; blocks stale devices from clobbering newer cloud data */
+  /** Local monotonic `revision` that this mutation was derived from (clock-skew-proof concurrency guard) */
+  expectedRevision?: number;
+  /** Local `updatedAt` fallback for legacy rows that do not track `revision` yet */
   expectedUpdatedAt?: string;
   /** Set true ONLY for intentional restores (e.g. JSON backup import) */
   allowStaleOverwrite?: boolean;
@@ -504,8 +555,9 @@ export interface PushTripDeps {
 
 /**
  * Pushes a Layer-1 shared trip mutation via `create_or_mutate_trip` RPC (with automatic
- * direct-upsert fallback if RPC is missing). Includes optimistic concurrency protection
- * (`expectedUpdatedAt`) so a stale/cached device can NEVER overwrite a newer cloud snapshot.
+ * direct-upsert fallback if RPC is missing). Uses monotonic `revision` optimistic concurrency
+ * (clock-skew-proof) plus server-side `STALE_REVISION` recovery so stale origins can NEVER
+ * overwrite newer cloud data while rapid edits from an active editor never false-conflict.
  */
 export async function pushOrQueueSharedTrip(
   trip: SharedTrip,
@@ -518,13 +570,13 @@ export async function pushOrQueueSharedTrip(
   const enqueueFn = deps?.enqueue ?? enqueueOfflineMutation;
   const persistSharedFn = deps?.persistShared ?? saveSharedTrip;
 
-  const queueMutation = async () => {
+  const queueMutation = async (payloadToQueue: SharedTrip) => {
     try {
       await enqueueFn({
-        tripId: sanitized.id,
+        tripId: payloadToQueue.id,
         entity: 'trip',
         action: 'upsert',
-        payload: sanitized,
+        payload: payloadToQueue,
       });
     } catch (queueErr) {
       console.error('[GASKEUN Sync] Failed to enqueue offline mutation:', queueErr);
@@ -536,58 +588,122 @@ export async function pushOrQueueSharedTrip(
       ? deps.isOnline
       : typeof navigator === 'undefined' || navigator.onLine !== false;
   if (!online) {
-    await queueMutation();
+    await queueMutation(sanitized);
     return { status: 'queued' };
   }
 
   try {
-    // Anti-stale-overwrite guard: if the caller provided the local `updatedAt` they mutated from,
-    // verify Supabase does not already hold a strictly newer snapshot before writing.
-    if (deps?.expectedUpdatedAt && !deps?.allowStaleOverwrite) {
-      const expectedMs = parseTimestampMs(deps.expectedUpdatedAt);
-      if (expectedMs > 0 && typeof client.from === 'function') {
-        const currentRemote = await selectSharedTripRow(client, sanitized.code);
-        if (!currentRemote.error && currentRemote.row?.payload) {
-          const remoteRaw = currentRemote.row.payload as SharedTrip;
-          if (remoteRaw.id && remoteRaw.code) {
-            const normalizedRemote = normalizeSharedTripPayload(
-              remoteRaw,
+    let payloadToWrite = sanitized;
+    const hasExpectedGuard =
+      deps?.expectedRevision !== undefined || Boolean(deps?.expectedUpdatedAt);
+
+    // Pre-flight concurrency check:
+    // - When monotonic `revision` is tracked, compare integers (immune to phone-vs-server clock skew!).
+    // - When neither side has `revision` yet, fall back to `updatedAt` with a 5s clock-skew buffer.
+    if (hasExpectedGuard && !deps?.allowStaleOverwrite && typeof client.from === 'function') {
+      const currentRemote = await selectSharedTripRow(client, sanitized.code);
+      if (!currentRemote.error && currentRemote.row?.payload) {
+        const remoteRaw = currentRemote.row.payload as SharedTrip;
+        if (remoteRaw.id && remoteRaw.code) {
+          const normalizedRemote = normalizeSharedTripPayload(
+            remoteRaw,
+            currentRemote.row.updated_at,
+          );
+          const remoteRev = parseTripRevision(normalizedRemote);
+          const expectedRev =
+            deps?.expectedRevision !== undefined ? Math.max(0, Math.floor(deps.expectedRevision)) : 0;
+
+          let isStale = false;
+          if (remoteRev > 0 || expectedRev > 0) {
+            isStale = remoteRev > expectedRev;
+          } else if (deps?.expectedUpdatedAt) {
+            const expectedMs = parseTimestampMs(deps.expectedUpdatedAt);
+            const remoteMs = parseTimestampMs(normalizedRemote.updatedAt);
+            isStale = expectedMs > 0 && remoteMs > expectedMs + CLOCK_SKEW_TOLERANCE_MS;
+          }
+
+          if (isStale) {
+            const persisted = await applyRemoteSharedTrip(
+              normalizedRemote,
+              persistSharedFn,
               currentRemote.row.updated_at,
             );
-            const remoteMs = parseTimestampMs(normalizedRemote.updatedAt);
-            if (remoteMs > expectedMs) {
-              const persisted = await applyRemoteSharedTrip(
-                normalizedRemote,
-                persistSharedFn,
-                currentRemote.row.updated_at,
-              );
-              console.warn(
-                '[GASKEUN Sync] Blocked stale write — cloud snapshot is newer than local base',
-                { expectedUpdatedAt: deps.expectedUpdatedAt, remoteUpdatedAt: persisted.updatedAt },
-              );
-              return {
-                status: 'conflict',
-                remoteTrip: persisted,
-                errorMessage: 'Newer cloud version found — synced latest data instead of overwriting',
-              };
-            }
+            console.warn(
+              '[GASKEUN Sync] Blocked stale write — cloud snapshot is newer than local base',
+              {
+                expectedRevision: expectedRev,
+                remoteRevision: remoteRev,
+                expectedUpdatedAt: deps?.expectedUpdatedAt,
+                remoteUpdatedAt: persisted.updatedAt,
+              },
+            );
+            return {
+              status: 'conflict',
+              remoteTrip: persisted,
+              errorMessage: 'Newer cloud version found — synced latest data instead of overwriting',
+            };
+          }
+
+          // Ensure outgoing revision strictly advances past remote revision
+          const nextRev = Math.max(parseTripRevision(payloadToWrite), remoteRev + 1);
+          payloadToWrite = { ...payloadToWrite, revision: nextRev };
+        }
+      }
+    } else if (deps?.allowStaleOverwrite && typeof client.from === 'function') {
+      // Intentional JSON backup restore: bump revision cleanly above current cloud revision
+      const currentRemote = await selectSharedTripRow(client, sanitized.code);
+      const remoteRev =
+        !currentRemote.error && currentRemote.row?.payload
+          ? parseTripRevision(currentRemote.row.payload as SharedTrip)
+          : 0;
+      const nextRev = Math.max(parseTripRevision(payloadToWrite), remoteRev + 1, 1);
+      payloadToWrite = { ...payloadToWrite, revision: nextRev };
+    } else if (parseTripRevision(payloadToWrite) < 1) {
+      payloadToWrite = { ...payloadToWrite, revision: 1 };
+    }
+
+    const writeRes = await writeSharedTripToCloud(client, payloadToWrite, {
+      forceRestore: deps?.allowStaleOverwrite,
+    });
+    if (!writeRes.ok) {
+      // Server-side Postgres `STALE_REVISION` rejection: pull latest remote instead of queueing stale data!
+      if (isStaleRevisionError(writeRes.error) && typeof client.from === 'function') {
+        const latestRemote = await selectSharedTripRow(client, sanitized.code);
+        if (!latestRemote.error && latestRemote.row?.payload) {
+          const remoteRaw = latestRemote.row.payload as SharedTrip;
+          if (remoteRaw.id && remoteRaw.code) {
+            const persisted = await applyRemoteSharedTrip(
+              remoteRaw,
+              persistSharedFn,
+              latestRemote.row.updated_at,
+            );
+            console.warn(
+              '[GASKEUN Sync] Postgres STALE_REVISION rejected stale write — pulled latest cloud copy',
+              { localRevision: payloadToWrite.revision, remoteRevision: persisted.revision },
+            );
+            return {
+              status: 'conflict',
+              remoteTrip: persisted,
+              errorMessage: 'Newer cloud version found — synced latest data instead of overwriting',
+            };
           }
         }
       }
-    }
 
-    const writeRes = await writeSharedTripToCloud(client, sanitized);
-    if (!writeRes.ok) {
       const errorMessage = formatSupabaseError(writeRes.error);
       console.error('[GASKEUN Sync] Push shared_trips failed:', writeRes.error);
-      await queueMutation();
+      await queueMutation(payloadToWrite);
       return { status: 'queued', errorMessage };
     }
-    return { status: 'synced' };
+    return {
+      status: 'synced',
+      serverUpdatedAt: writeRes.serverUpdatedAt,
+      serverRevision: writeRes.serverRevision ?? payloadToWrite.revision,
+    };
   } catch (err) {
     const errorMessage = formatSupabaseError(err);
     console.error('[GASKEUN Sync] Push shared_trips exception:', err);
-    await queueMutation();
+    await queueMutation(sanitized);
     return { status: 'queued', errorMessage };
   }
 }
@@ -608,6 +724,7 @@ export async function flushOfflineMutationQueue(): Promise<number> {
   for (const item of items) {
     if (item.entity === 'trip' && item.action === 'upsert') {
       const payload = normalizeSharedTripPayload(item.payload as SharedTrip);
+      const payloadRev = parseTripRevision(payload);
       try {
         const currentRemote = await selectSharedTripRow(client, payload.code);
         if (!currentRemote.error && currentRemote.row?.payload) {
@@ -616,7 +733,13 @@ export async function flushOfflineMutationQueue(): Promise<number> {
             remoteRaw,
             currentRemote.row.updated_at,
           );
-          if (parseTimestampMs(normalizedRemote.updatedAt) > parseTimestampMs(payload.updatedAt)) {
+          const remoteRev = parseTripRevision(normalizedRemote);
+          const isStaleQueued =
+            remoteRev > 0
+              ? remoteRev >= payloadRev
+              : parseTimestampMs(normalizedRemote.updatedAt) >
+                parseTimestampMs(payload.updatedAt) + CLOCK_SKEW_TOLERANCE_MS;
+          if (isStaleQueued) {
             await clearOfflineQueueItem(item.id);
             continue;
           }
@@ -625,6 +748,8 @@ export async function flushOfflineMutationQueue(): Promise<number> {
         if (writeRes.ok) {
           await clearOfflineQueueItem(item.id);
           flushed += 1;
+        } else if (isStaleRevisionError(writeRes.error)) {
+          await clearOfflineQueueItem(item.id);
         } else {
           console.error('[GASKEUN Sync] Offline queue item push failed:', writeRes.error);
           break;

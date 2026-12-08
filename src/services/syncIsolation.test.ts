@@ -312,4 +312,155 @@ describe('Dual-Layer Isolation & Cross-Device Layer-1 Sync', () => {
 
     warnSpy.mockRestore();
   });
+
+  it("allows Chika's rapid consecutive Wallet edits even when Supabase server updated_at is ahead of phone clock (zero false conflict)", async () => {
+    const cloudRev3: SharedTrip = {
+      ...pilotTrip,
+      revision: 3,
+      updatedAt: "2026-12-08T10:00:02.900Z", // Supabase server clock ~2.8s ahead of phone
+    };
+    const chikaNextEdit: SharedTrip = {
+      ...pilotTrip,
+      revision: 4,
+      transactions: [
+        ...pilotTrip.transactions,
+        {
+          id: "tx-chika-new",
+          tripId: pilotTrip.id,
+          direction: "in",
+          pocket: "pool",
+          title: "Setoran Chika",
+          amount: 250_000,
+          date: "2026-12-08",
+          createdAt: "2026-12-08T10:00:00.100Z",
+          updatedAt: "2026-12-08T10:00:00.100Z",
+        },
+      ],
+      updatedAt: "2026-12-08T10:00:00.100Z", // phone clock behind server!
+    };
+
+    const maybeSingle = vi.fn().mockResolvedValue({
+      data: { payload: cloudRev3, updated_at: "2026-12-08T10:00:02.900Z" },
+      error: null,
+    });
+    const eq = vi.fn().mockReturnValue({ maybeSingle });
+    const ilike = vi.fn().mockReturnValue({ maybeSingle });
+    const select = vi.fn().mockReturnValue({ eq, ilike });
+    const rpc = vi.fn().mockResolvedValue({
+      data: { ok: true, revision: 4, updated_at: "2026-12-08T10:00:03.400Z" },
+      error: null,
+    });
+    const client = {
+      from: vi.fn().mockReturnValue({ select }),
+      rpc,
+    } as unknown as SupabaseClient;
+
+    const res = await pushOrQueueSharedTrip(chikaNextEdit, {
+      client,
+      isOnline: true,
+      expectedRevision: 3,
+      expectedUpdatedAt: "2026-12-08T10:00:00.050Z",
+    });
+
+    expect(res.status).toBe("synced");
+    expect(res.serverRevision).toBe(4);
+    expect(res.serverUpdatedAt).toBe("2026-12-08T10:00:03.400Z");
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks stale unversioned or older-revision clients (e.g. GitHub Pages origin) and recovers cleanly from Postgres STALE_REVISION", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const cloudRev5: SharedTrip = {
+      ...pilotTrip,
+      revision: 5,
+      title: "Latest Vercel Data Rev 5",
+      updatedAt: "2026-12-08T09:00:00.000Z",
+    };
+    const staleOriginPayload: SharedTrip = {
+      ...pilotTrip,
+      revision: 0,
+      title: "Stale GitHub Pages Snapshot",
+      updatedAt: "2026-12-08T10:30:00.000Z", // even with a newer phone clock!
+    };
+
+    const maybeSingle = vi.fn().mockResolvedValue({
+      data: { payload: cloudRev5, updated_at: "2026-12-08T09:00:00.000Z" },
+      error: null,
+    });
+    const eq = vi.fn().mockReturnValue({ maybeSingle });
+    const ilike = vi.fn().mockReturnValue({ maybeSingle });
+    const select = vi.fn().mockReturnValue({ eq, ilike });
+    const rpc = vi.fn().mockResolvedValue({
+      error: { code: "P0001", message: "STALE_REVISION: cloud revision 5 is newer than incoming 1" },
+    });
+    const client = {
+      from: vi.fn().mockReturnValue({ select }),
+      rpc,
+    } as unknown as SupabaseClient;
+
+    const persistMock = vi.fn().mockResolvedValue(undefined);
+    const enqueueMock = vi.fn().mockResolvedValue({});
+
+    // 1. Pre-flight check blocks revision 0 against cloud revision 5 before RPC
+    const preflightRes = await pushOrQueueSharedTrip(staleOriginPayload, {
+      client,
+      isOnline: true,
+      expectedRevision: 0,
+      persistShared: persistMock,
+      enqueue: enqueueMock,
+    });
+    expect(preflightRes.status).toBe("conflict");
+    expect(preflightRes.remoteTrip?.revision).toBe(5);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(enqueueMock).not.toHaveBeenCalled();
+
+    // 2. Even without expectedRevision, Postgres STALE_REVISION rejection pulls cloud instead of enqueueing stale data
+    const serverGuardRes = await pushOrQueueSharedTrip(staleOriginPayload, {
+      client,
+      isOnline: true,
+      persistShared: persistMock,
+      enqueue: enqueueMock,
+    });
+    expect(serverGuardRes.status).toBe("conflict");
+    expect(serverGuardRes.remoteTrip?.title).toBe("Latest Vercel Data Rev 5");
+    expect(enqueueMock).not.toHaveBeenCalled();
+
+    warnSpy.mockRestore();
+  });
+
+  it("always applies Chika's higher-revision remote update on Kris's device even if Kris's phone clock is ahead", () => {
+    const krisLocal: SharedTrip = {
+      ...pilotTrip,
+      revision: 3,
+      updatedAt: "2026-12-08T10:15:00.000Z", // Kris clock 10 minutes fast
+    };
+    const chikaRemote: SharedTrip = {
+      ...pilotTrip,
+      revision: 4,
+      transactions: [
+        ...pilotTrip.transactions,
+        {
+          id: "tx-chika-fund",
+          tripId: pilotTrip.id,
+          direction: "in",
+          pocket: "fundraise",
+          title: "Dana Usaha Chika",
+          amount: 175_500,
+          date: "2026-12-08",
+          createdAt: "2026-12-08T10:05:00.000Z",
+          updatedAt: "2026-12-08T10:05:00.000Z",
+        },
+      ],
+      updatedAt: "2026-12-08T10:05:00.000Z",
+    };
+
+    expect(shouldApplyRemoteTrip(krisLocal, chikaRemote)).toBe(true);
+    // Same revision & timestamp tie-breaker detects new transactions too
+    expect(
+      shouldApplyRemoteTrip(
+        { ...krisLocal, revision: 4, updatedAt: chikaRemote.updatedAt },
+        chikaRemote,
+      ),
+    ).toBe(true);
+  });
 });

@@ -302,6 +302,7 @@ export default function App() {
   const lastPushSyncMsRef = useRef<number>(0);
   const lastTripNotifMsRef = useRef<number>(0);
   const lastPushTripBroadcastMsRef = useRef<number>(0);
+  const pushChainRef = useRef<Promise<void>>(Promise.resolve());
   const shellRef = useRef<HTMLElement | null>(null);
 
   // Initialize root history marker (`depth: 0`) so Android/PWA hardware Back exits cleanly only at root
@@ -393,6 +394,7 @@ export default function App() {
         });
         if (res.status === 'updated' && res.trip) {
           cloudSyncedTripCodeRef.current = res.trip.code.trim().toUpperCase();
+          activeTripRef.current = res.trip;
           setActiveTrip(res.trip);
           setLastSyncedAt(res.syncedAt);
           setLastSyncError(null);
@@ -582,6 +584,7 @@ export default function App() {
       const prevTopLogId = current.editLog?.[0]?.id;
       const nextTopLog = remoteTrip.editLog?.[0];
       void applyRemoteSharedTrip(remoteTrip).then((persisted) => {
+        activeTripRef.current = persisted;
         setActiveTrip(persisted);
         setLastSyncedAt(new Date().toISOString());
         void listSharedTrips().then(setSavedTrips);
@@ -684,6 +687,17 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [route, syncActiveTripFromCloud]);
+
+  // Silent throttled pull on tab switches (handles Android PWAs where background WebSockets sleep)
+  useEffect(() => {
+    if (route !== 'hub') return;
+    const now = Date.now();
+    if (now - lastAutoPullMsRef.current < 15_000) return;
+    const current = activeTripRef.current;
+    if (!current?.code) return;
+    lastAutoPullMsRef.current = now;
+    void syncActiveTripFromCloud(current.code, current, { force: false, notify: false });
+  }, [route, activeTab, syncActiveTripFromCloud]);
 
   // Automatically flush offline queues, re-register Web Push, and pull missed chats when connectivity returns
   useEffect(() => {
@@ -1348,64 +1362,139 @@ export default function App() {
       id: activeMemberId ?? 'guest',
       name: activeMemberName,
     };
-    setActiveTrip((prev) => {
-      const baseUpdatedAt = prev.updatedAt;
-      const nowIso = new Date().toISOString();
-      const updatedBody = updater(prev);
-      const next: SharedTrip = {
-        ...updatedBody,
-        editLog: options?.skipLog
-          ? updatedBody.editLog
-          : appendEditLog(prev, updatedBody, actor, toastMsg, nowIso),
-        updatedAt: nowIso,
-      };
-      void saveSharedTrip(next)
-        .then(() => listSharedTrips().then(setSavedTrips))
-        .then(() => pushOrQueueSharedTrip(next, { expectedUpdatedAt: baseUpdatedAt }))
-        .then((res) => {
-          if (res.status === 'synced') {
-            cloudSyncedTripCodeRef.current = next.code.trim().toUpperCase();
+
+    const prev = activeTripRef.current;
+    const baseRevision = prev.revision ?? 0;
+    const baseUpdatedAt = prev.updatedAt;
+    const nowIso = new Date().toISOString();
+    const updatedBody = updater(prev);
+    const next: SharedTrip = {
+      ...updatedBody,
+      revision: baseRevision + 1,
+      editLog: options?.skipLog
+        ? updatedBody.editLog
+        : appendEditLog(prev, updatedBody, actor, toastMsg, nowIso),
+      updatedAt: nowIso,
+    };
+
+    activeTripRef.current = next;
+    setActiveTrip(next);
+
+    const alignWithServer = async (
+      pushed: SharedTrip,
+      serverUpdatedAt?: string,
+      serverRevision?: number,
+    ) => {
+      const nextServerRev = serverRevision ?? pushed.revision;
+      const nextServerUpdatedAt = serverUpdatedAt ?? pushed.updatedAt;
+      if (
+        activeTripRef.current.id === pushed.id &&
+        activeTripRef.current.revision === pushed.revision &&
+        (activeTripRef.current.updatedAt !== nextServerUpdatedAt ||
+          activeTripRef.current.revision !== nextServerRev)
+      ) {
+        const aligned: SharedTrip = {
+          ...activeTripRef.current,
+          revision: nextServerRev,
+          updatedAt: nextServerUpdatedAt,
+        };
+        activeTripRef.current = aligned;
+        setActiveTrip(aligned);
+        await saveSharedTrip(aligned);
+      }
+    };
+
+    pushChainRef.current = pushChainRef.current
+      .catch(() => {})
+      .then(async () => {
+        await saveSharedTrip(next);
+        void listSharedTrips().then(setSavedTrips);
+
+        const res = await pushOrQueueSharedTrip(next, {
+          expectedRevision: baseRevision,
+          expectedUpdatedAt: baseUpdatedAt,
+        });
+
+        if (res.status === 'synced') {
+          cloudSyncedTripCodeRef.current = next.code.trim().toUpperCase();
+          await alignWithServer(next, res.serverUpdatedAt, res.serverRevision);
+          setLastSyncedAt(new Date().toISOString());
+          setLastSyncError(null);
+        } else if (res.status === 'conflict' && res.remoteTrip) {
+          // Automatically rebase this pure mutation once onto the newer cloud snapshot
+          // so concurrent edits (e.g. Chika's Wallet update vs Kris's delivery receipt) NEVER silently drop!
+          const remoteBase = res.remoteTrip;
+          const rebasedBaseRev = remoteBase.revision ?? 0;
+          const rebasedIso = new Date().toISOString();
+          const rebasedBody = updater(remoteBase);
+          const rebased: SharedTrip = {
+            ...rebasedBody,
+            revision: rebasedBaseRev + 1,
+            editLog: options?.skipLog
+              ? rebasedBody.editLog
+              : appendEditLog(remoteBase, rebasedBody, actor, toastMsg, rebasedIso),
+            updatedAt: rebasedIso,
+          };
+
+          activeTripRef.current = rebased;
+          setActiveTrip(rebased);
+          await saveSharedTrip(rebased);
+          void listSharedTrips().then(setSavedTrips);
+
+          const retryRes = await pushOrQueueSharedTrip(rebased, {
+            expectedRevision: rebasedBaseRev,
+            expectedUpdatedAt: remoteBase.updatedAt,
+          });
+
+          if (retryRes.status === 'synced') {
+            cloudSyncedTripCodeRef.current = rebased.code.trim().toUpperCase();
+            await alignWithServer(rebased, retryRes.serverUpdatedAt, retryRes.serverRevision);
             setLastSyncedAt(new Date().toISOString());
             setLastSyncError(null);
-          } else if (res.status === 'conflict' && res.remoteTrip) {
-            cloudSyncedTripCodeRef.current = res.remoteTrip.code.trim().toUpperCase();
-            setActiveTrip(res.remoteTrip);
+          } else if (retryRes.status === 'conflict' && retryRes.remoteTrip) {
+            cloudSyncedTripCodeRef.current = retryRes.remoteTrip.code.trim().toUpperCase();
+            activeTripRef.current = retryRes.remoteTrip;
+            setActiveTrip(retryRes.remoteTrip);
             setLastSyncedAt(new Date().toISOString());
             setLastSyncError(null);
             void listSharedTrips().then(setSavedTrips);
             if (!options?.skipLog) {
               showToast('Synced newer cloud data — please re-apply your change', 'info');
             }
-          } else if (res.status === 'queued' && res.errorMessage) {
-            setLastSyncError(res.errorMessage);
-            console.error('[GASKEUN Sync] Cloud push failed:', res.errorMessage);
-            showToast(`Cloud save failed: ${res.errorMessage}`, 'error');
+          } else if (retryRes.status === 'queued' && retryRes.errorMessage) {
+            setLastSyncError(retryRes.errorMessage);
+            console.error('[GASKEUN Sync] Cloud push failed after rebase:', retryRes.errorMessage);
+            showToast(`Cloud save failed: ${retryRes.errorMessage}`, 'error');
           }
-        });
-      const latestLog = next.editLog?.[0];
-      if (
-        !options?.skipLog &&
-        latestLog &&
-        Date.now() - lastPushTripBroadcastMsRef.current >= 10_000
-      ) {
-        lastPushTripBroadcastMsRef.current = Date.now();
-        const copy = formatTripUpdateNotificationCopy({
-          tripTitle: next.title || next.code,
-          actorName: latestLog.actorName,
-          action: latestLog.action,
-        });
-        void dispatchBackgroundPush({
-          tripCode: next.code,
-          senderId: actor.id,
-          title: copy.title,
-          body: copy.body,
-          tag: `trip-${next.code}`,
-          messageId: latestLog.id,
-          groupKind: 'trip',
-        });
-      }
-      return next;
-    });
+        } else if (res.status === 'queued' && res.errorMessage) {
+          setLastSyncError(res.errorMessage);
+          console.error('[GASKEUN Sync] Cloud push failed:', res.errorMessage);
+          showToast(`Cloud save failed: ${res.errorMessage}`, 'error');
+        }
+      });
+
+    const latestLog = next.editLog?.[0];
+    if (
+      !options?.skipLog &&
+      latestLog &&
+      Date.now() - lastPushTripBroadcastMsRef.current >= 10_000
+    ) {
+      lastPushTripBroadcastMsRef.current = Date.now();
+      const copy = formatTripUpdateNotificationCopy({
+        tripTitle: next.title || next.code,
+        actorName: latestLog.actorName,
+        action: latestLog.action,
+      });
+      void dispatchBackgroundPush({
+        tripCode: next.code,
+        senderId: actor.id,
+        title: copy.title,
+        body: copy.body,
+        tag: `trip-${next.code}`,
+        messageId: latestLog.id,
+        groupKind: 'trip',
+      });
+    }
     if (toastMsg) showToast(toastMsg, 'success');
   };
 
@@ -1533,6 +1622,8 @@ export default function App() {
     setChatOpen(false);
     setActiveTab('home');
     setRoute('hub');
+    lastAutoPullMsRef.current = Date.now();
+    void syncActiveTripFromCloud(activeTrip.code, activeTrip, { force: false, notify: false });
     const name =
       memberId === 'guest'
         ? 'Guest'
@@ -1742,16 +1833,26 @@ export default function App() {
     if (!pendingImportTrip) return;
     const restored: SharedTrip = {
       ...pendingImportTrip,
+      revision: Math.max(pendingImportTrip.revision ?? 0, activeTripRef.current.revision ?? 0) + 1,
       updatedAt: new Date().toISOString(),
     };
     await saveSharedTrip(restored);
     const all = await listSharedTrips();
     setSavedTrips(all);
+    activeTripRef.current = restored;
     setActiveTrip(restored);
     setPendingImportTrip(null);
     const pushRes = await pushOrQueueSharedTrip(restored, { allowStaleOverwrite: true });
     if (pushRes.status === 'synced') {
-      cloudSyncedTripCodeRef.current = restored.code.trim().toUpperCase();
+      const syncedRestored: SharedTrip = {
+        ...restored,
+        revision: pushRes.serverRevision ?? restored.revision,
+        updatedAt: pushRes.serverUpdatedAt ?? restored.updatedAt,
+      };
+      activeTripRef.current = syncedRestored;
+      setActiveTrip(syncedRestored);
+      await saveSharedTrip(syncedRestored);
+      cloudSyncedTripCodeRef.current = syncedRestored.code.trim().toUpperCase();
       setLastSyncedAt(new Date().toISOString());
       setLastSyncError(null);
       showToast('Backup restored & synced to cloud', 'success');
