@@ -67,6 +67,12 @@ import {
   normalizePasscode,
 } from '../../services/permissions';
 import { isCloudSyncConfigured } from '../../services/supabaseSync';
+import {
+  analyzeSnapshotSummaryDropRisks,
+  fetchCloudTripSnapshotPayload,
+  listCloudTripSnapshots,
+  type TripSnapshotSummary,
+} from '../../services/tripSnapshots';
 import type { CroppedImageResult } from '../../services/photoCrop';
 import type {
   EditLogCategory,
@@ -102,6 +108,7 @@ export interface TripMenuSheetProps {
   onSetMemberPasscode: (memberId: string, passcode: string | undefined, toastMsg?: string) => void;
   onToggleMemberScope: (memberId: string, scope: TripEditScope) => void;
   onClearEditLog?: () => void;
+  onRestoreCloudSnapshot?: (snapshotTrip: SharedTrip, summary: TripSnapshotSummary) => Promise<void>;
   onOpenTripSettings: () => void;
   onCopyInvite: () => void;
   onSwitchProfile: () => void;
@@ -136,6 +143,7 @@ export function TripMenuSheet({
   onSetMemberPasscode,
   onToggleMemberScope,
   onClearEditLog,
+  onRestoreCloudSnapshot,
   onOpenTripSettings,
   onCopyInvite,
   onSwitchProfile,
@@ -153,7 +161,49 @@ export function TripMenuSheet({
   const [activityLogOpen, setActivityLogOpen] = useState(false);
   const [logFilter, setLogFilter] = useState<'all' | EditLogCategory>('all');
   const [confirmClearLog, setConfirmClearLog] = useState(false);
+  const [restorePointsOpen, setRestorePointsOpen] = useState(false);
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
+  const [snapshotsError, setSnapshotsError] = useState<string | null>(null);
+  const [snapshotsNotDeployed, setSnapshotsNotDeployed] = useState(false);
+  const [snapshots, setSnapshots] = useState<TripSnapshotSummary[]>([]);
+  const [pendingRestoreSnap, setPendingRestoreSnap] = useState<TripSnapshotSummary | null>(null);
+  const [restoringSnapId, setRestoringSnapId] = useState<number | null>(null);
   const [cropFile, setCropFile] = useState<File | null>(null);
+
+  const loadRestorePoints = async () => {
+    setSnapshotsLoading(true);
+    setSnapshotsError(null);
+    setSnapshotsNotDeployed(false);
+    const res = await listCloudTripSnapshots(trip.code, { limit: 30 });
+    setSnapshotsLoading(false);
+    if (res.ok) {
+      setSnapshots(res.snapshots);
+    } else {
+      setSnapshots([]);
+      setSnapshotsNotDeployed(Boolean(res.notDeployed));
+      setSnapshotsError(res.errorMessage ?? 'Could not load cloud restore points');
+    }
+  };
+
+  const handleConfirmRestoreSnapshot = async () => {
+    if (!pendingRestoreSnap || !onRestoreCloudSnapshot) return;
+    const target = pendingRestoreSnap;
+    setPendingRestoreSnap(null);
+    setRestoringSnapId(target.id);
+    try {
+      const fetched = await fetchCloudTripSnapshotPayload(trip.code, target.id);
+      if (!fetched.ok || !fetched.trip) {
+        onNotify?.(fetched.errorMessage ?? 'Could not fetch snapshot payload', 'error');
+        return;
+      }
+      await onRestoreCloudSnapshot(fetched.trip, target);
+      setRestorePointsOpen(false);
+      resetLocalPanels();
+      onClose();
+    } finally {
+      setRestoringSnapId(null);
+    }
+  };
 
   // Self-service My Passcode form state
   const [currentPin, setCurrentPin] = useState('');
@@ -181,6 +231,8 @@ export function TripMenuSheet({
     setActivityLogOpen(false);
     setLogFilter('all');
     setConfirmClearLog(false);
+    setRestorePointsOpen(false);
+    setPendingRestoreSnap(null);
     setCurrentPin('');
     setNewPin('');
     setOwnPinError('');
@@ -1183,6 +1235,32 @@ export function TripMenuSheet({
               </span>
               <Badge tone="neutral">{(trip.editLog ?? []).length}</Badge>
             </button>
+
+            {/* Host-Only: Cloud Restore Points (Auto-Snapshot Time Machine) */}
+            {!viewOnlyMode && isCloudSyncConfigured() && onRestoreCloudSnapshot && (
+              <button
+                type="button"
+                className="gk-menu-item"
+                onClick={() => {
+                  triggerFeedback('tap');
+                  setRestorePointsOpen(true);
+                  void loadRestorePoints();
+                }}
+              >
+                <span className="gk-menu-item__left">
+                  <span className="gk-menu-item__icon">
+                    <RotateCcw size={18} strokeWidth={1.8} />
+                  </span>
+                  <span>
+                    <div className="gk-menu-item__title">Restore Points</div>
+                    <div className="gk-menu-item__sub">
+                      Automatic cloud backups saved before every edit
+                    </div>
+                  </span>
+                </span>
+                <ChevronRight size={16} strokeWidth={2} />
+              </button>
+            )}
           </>
         )}
 
@@ -1500,6 +1578,112 @@ export function TripMenuSheet({
           onClearEditLog?.();
         }}
       />
+
+      {isHost && (
+        <LiquidBottomSheet
+          open={restorePointsOpen}
+          title="Restore Points"
+          subtitle="Automatic cloud backups saved before every edit"
+          onClose={() => setRestorePointsOpen(false)}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Current: {trip.transactions.length} tx · {(trip.contentIdeas ?? []).length} ideas · {trip.itinerary.length} stops
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<RefreshCw size={13.5} strokeWidth={2} />}
+                disabled={snapshotsLoading}
+                onClick={() => void loadRestorePoints()}
+              >
+                {snapshotsLoading ? 'Loading...' : 'Refresh'}
+              </Button>
+            </div>
+
+            {snapshotsLoading ? (
+              <p className="activity-log-empty">Loading cloud restore points...</p>
+            ) : snapshotsNotDeployed ? (
+              <p className="activity-log-empty">
+                Cloud Restore Points table is not enabled on Supabase yet. Run the latest schema SQL in Supabase SQL Editor to start automatic snapshots.
+              </p>
+            ) : snapshotsError ? (
+              <p className="activity-log-empty">{snapshotsError}</p>
+            ) : snapshots.length === 0 ? (
+              <p className="activity-log-empty">
+                No restore points yet. Every future shared edit automatically saves a restore point here.
+              </p>
+            ) : (
+              <div className="restore-point-list">
+                {snapshots.map((snap) => {
+                  const formattedTime = snap.savedAt
+                    ? new Date(snap.savedAt).toLocaleString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : 'Saved';
+                  const isRestoring = restoringSnapId === snap.id;
+                  return (
+                    <div key={snap.id} className="restore-point-row">
+                      <div className="restore-point-row__top">
+                        <div className="restore-point-row__meta">
+                          <span className="restore-point-row__rev">
+                            Rev #{snap.revision || 1}
+                          </span>
+                          <span className="restore-point-row__time">{formattedTime}</span>
+                        </div>
+                        <Button
+                          variant="glass"
+                          size="sm"
+                          disabled={restoringSnapId !== null}
+                          onClick={() => {
+                            triggerFeedback('tap');
+                            setPendingRestoreSnap(snap);
+                          }}
+                        >
+                          {isRestoring ? 'Restoring...' : 'Restore'}
+                        </Button>
+                      </div>
+                      <div className="restore-point-row__summary">
+                        {snap.actorName} · {snap.actionSummary}
+                      </div>
+                      <div className="restore-point-row__counts">
+                        <span className="restore-point-row__pill">{snap.txCount} tx</span>
+                        <span className="restore-point-row__pill">{snap.ideasCount} ideas</span>
+                        <span className="restore-point-row__pill">{snap.stopsCount} stops</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </LiquidBottomSheet>
+      )}
+
+      {(() => {
+        const snapDropRisks = analyzeSnapshotSummaryDropRisks(trip, pendingRestoreSnap);
+        return (
+          <ConfirmDialog
+            open={Boolean(pendingRestoreSnap)}
+            title="Restore this cloud snapshot?"
+            description={
+              pendingRestoreSnap
+                ? `Restore Rev #${pendingRestoreSnap.revision || 1} (${pendingRestoreSnap.txCount} tx, ${pendingRestoreSnap.ideasCount} ideas, ${pendingRestoreSnap.stopsCount} stops)? Your current state is automatically archived first so you can undo anytime.`
+                : ''
+            }
+            warningTitle="This snapshot has fewer items than your current trip"
+            warningItems={snapDropRisks}
+            confirmLabel={snapDropRisks.length > 0 ? 'Restore Anyway' : 'Restore Snapshot'}
+            destructive={snapDropRisks.length > 0}
+            onCancel={() => setPendingRestoreSnap(null)}
+            onConfirm={() => void handleConfirmRestoreSnapshot()}
+          />
+        );
+      })()}
 
       <ImageSourceSheet
         open={avatarSourceOpen}

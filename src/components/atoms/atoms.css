@@ -722,10 +722,36 @@
 }
 
 .gk-dialog__desc {
-  margin: 0 0 20px;
+  margin: 0 0 18px;
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-secondary);
+}
+
+.gk-dialog__warning {
+  margin: -6px 0 18px;
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: rgba(196, 69, 86, 0.09);
+  border: 1px solid rgba(196, 69, 86, 0.28);
+}
+
+.gk-dialog__warning-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #a62b3d;
+  margin-bottom: 5px;
+}
+
+.gk-dialog__warning-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #7e2230;
 }
 
 .gk-dialog__actions {

@@ -41,7 +41,33 @@ create policy "Allow public update shared_trips"
   using (true)
   with check (length(trim(trip_code)) >= 3);
 
+-- Automatic Cloud Time-Machine: stores the last 40 pre-mutation snapshots per trip_code
+create table if not exists public.shared_trips_history (
+  id bigserial primary key,
+  trip_code text not null,
+  revision bigint not null default 0,
+  payload jsonb not null,
+  actor_name text,
+  action_summary text,
+  saved_at timestamptz not null default now()
+);
+
+create index if not exists idx_shared_trips_history_code_saved
+  on public.shared_trips_history (trip_code, saved_at desc, id desc);
+
+grant select on public.shared_trips_history to anon, authenticated;
+
+alter table public.shared_trips_history enable row level security;
+
+drop policy if exists "Allow public read shared_trips_history" on public.shared_trips_history;
+create policy "Allow public read shared_trips_history"
+  on public.shared_trips_history
+  for select
+  to anon, authenticated
+  using (true);
+
 -- Server-side PIN-verified upsert RPC (primary write path) with monotonic `revision` guard
+-- and automatic pre-overwrite snapshot archival into `public.shared_trips_history`.
 create or replace function public.create_or_mutate_trip(
   p_code text,
   p_pin_hash text,
@@ -61,6 +87,10 @@ declare
   v_force_restore boolean := false;
   v_clean_payload jsonb;
   v_now timestamptz := now();
+  v_prev_core jsonb;
+  v_next_core jsonb;
+  v_prev_actor text;
+  v_prev_action text;
 begin
   if length(v_code) < 3 then
     raise exception 'Invalid trip_code';
@@ -109,6 +139,43 @@ begin
       v_clean_payload := jsonb_set(v_clean_payload, '{revision}', to_jsonb(v_incoming_rev), true);
     end if;
 
+    -- Archive previous snapshot before overwriting whenever real trip data changes
+    -- (ignores silent chat delivery/read receipt churn so all 40 history slots stay valuable)
+    v_prev_core := v_existing_payload - 'chatDeliveryReceipts' - 'chatReadReceipts' - 'updatedAt' - 'revision';
+    v_next_core := v_clean_payload - 'chatDeliveryReceipts' - 'chatReadReceipts' - 'updatedAt' - 'revision';
+
+    if v_force_restore or (v_prev_core is distinct from v_next_core) then
+      v_prev_actor := coalesce(v_existing_payload->'editLog'->0->>'actorName', 'Crew');
+      v_prev_action := coalesce(v_existing_payload->'editLog'->0->>'action', 'Saved snapshot');
+
+      insert into public.shared_trips_history (
+        trip_code,
+        revision,
+        payload,
+        actor_name,
+        action_summary,
+        saved_at
+      )
+      values (
+        v_code,
+        v_existing_rev,
+        v_existing_payload,
+        v_prev_actor,
+        v_prev_action,
+        v_now
+      );
+
+      delete from public.shared_trips_history
+      where trip_code = v_code
+        and id not in (
+          select id
+          from public.shared_trips_history
+          where trip_code = v_code
+          order by saved_at desc, id desc
+          limit 40
+        );
+    end if;
+
     update public.shared_trips
     set payload = v_clean_payload,
         updated_at = v_now
@@ -125,6 +192,46 @@ end;
 $$;
 
 grant execute on function public.create_or_mutate_trip(text, text, jsonb) to anon, authenticated;
+
+-- Lightweight metadata-only RPC for Host `Restore Points` (avoids downloading 40 full JSON payloads)
+create or replace function public.list_trip_snapshots(
+  p_code text,
+  p_limit int default 30
+)
+returns table (
+  id bigint,
+  trip_code text,
+  revision bigint,
+  actor_name text,
+  action_summary text,
+  saved_at timestamptz,
+  tx_count int,
+  ideas_count int,
+  stops_count int,
+  members_count int
+)
+language sql
+security definer
+set search_path = public
+as $$
+  select
+    h.id,
+    h.trip_code,
+    h.revision,
+    h.actor_name,
+    h.action_summary,
+    h.saved_at,
+    coalesce(jsonb_array_length(case when jsonb_typeof(h.payload->'transactions') = 'array' then h.payload->'transactions' else '[]'::jsonb end), 0)::int as tx_count,
+    coalesce(jsonb_array_length(case when jsonb_typeof(h.payload->'contentIdeas') = 'array' then h.payload->'contentIdeas' else '[]'::jsonb end), 0)::int as ideas_count,
+    coalesce(jsonb_array_length(case when jsonb_typeof(h.payload->'itinerary') = 'array' then h.payload->'itinerary' else '[]'::jsonb end), 0)::int as stops_count,
+    coalesce(jsonb_array_length(case when jsonb_typeof(h.payload->'members') = 'array' then h.payload->'members' else '[]'::jsonb end), 0)::int as members_count
+  from public.shared_trips_history h
+  where upper(trim(h.trip_code)) = upper(trim(p_code))
+  order by h.saved_at desc, h.id desc
+  limit greatest(1, least(coalesce(p_limit, 30), 40));
+$$;
+
+grant execute on function public.list_trip_snapshots(text, int) to anon, authenticated;
 
 -- Initialize monotonic `revision` on existing trips that do not have one yet
 update public.shared_trips

@@ -1003,6 +1003,78 @@ html[data-keyboard-open='true'] .gk-sheet__head {
   margin-top: 1px;
 }
 
+.restore-point-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.restore-point-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 13px;
+  border-radius: 18px;
+  background: rgba(246, 248, 245, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+}
+
+.restore-point-row__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.restore-point-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.restore-point-row__rev {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: var(--brand-sage-tint);
+  color: var(--brand-forest);
+  flex-shrink: 0;
+}
+
+.restore-point-row__time {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.restore-point-row__summary {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.restore-point-row__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.restore-point-row__pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(45, 74, 66, 0.12);
+  color: var(--text-secondary);
+}
+
 .activity-log-empty {
   margin: 8px 0;
   padding: 18px 12px;

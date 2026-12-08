@@ -122,6 +122,10 @@ import {
   subscribeToTripPresence,
 } from './services/supabaseSync';
 import { buildInviteUrl } from './services/tripFactory';
+import {
+  analyzeBackupDropRisks,
+  type TripSnapshotSummary,
+} from './services/tripSnapshots';
 import type {
   AlbumPhoto,
   ChatDeliveryReceipt,
@@ -1861,6 +1865,51 @@ export default function App() {
     }
   };
 
+  const handleRestoreCloudSnapshot = async (
+    snapshotTrip: SharedTrip,
+    summary: TripSnapshotSummary,
+  ) => {
+    const nowIso = new Date().toISOString();
+    const actor = {
+      id: activeMemberId ?? 'guest',
+      name: activeMemberName,
+    };
+    const actionText = `Restored cloud snapshot Rev #${summary.revision || 1}`;
+    const restored: SharedTrip = {
+      ...snapshotTrip,
+      revision: Math.max(snapshotTrip.revision ?? 0, activeTripRef.current.revision ?? 0) + 1,
+      editLog: appendEditLog(activeTripRef.current, snapshotTrip, actor, actionText, nowIso),
+      updatedAt: nowIso,
+    };
+    await saveSharedTrip(restored);
+    const all = await listSharedTrips();
+    setSavedTrips(all);
+    activeTripRef.current = restored;
+    setActiveTrip(restored);
+    const pushRes = await pushOrQueueSharedTrip(restored, { allowStaleOverwrite: true });
+    if (pushRes.status === 'synced') {
+      const syncedRestored: SharedTrip = {
+        ...restored,
+        revision: pushRes.serverRevision ?? restored.revision,
+        updatedAt: pushRes.serverUpdatedAt ?? restored.updatedAt,
+      };
+      activeTripRef.current = syncedRestored;
+      setActiveTrip(syncedRestored);
+      await saveSharedTrip(syncedRestored);
+      cloudSyncedTripCodeRef.current = syncedRestored.code.trim().toUpperCase();
+      setLastSyncedAt(new Date().toISOString());
+      setLastSyncError(null);
+      showToast(`Restored Rev #${summary.revision || 1} & synced to cloud`, 'success');
+    } else {
+      showToast(
+        pushRes.errorMessage
+          ? `Restore sync failed: ${pushRes.errorMessage}`
+          : 'Restored locally — will sync when online',
+        pushRes.errorMessage ? 'error' : 'info',
+      );
+    }
+  };
+
   const persistChatMutation = (nextMessages: ChatMessage[], remoteWork: () => Promise<{ tableMissing?: boolean }>) => {
     saveLocalChatCache(activeTrip.code, nextMessages);
     void remoteWork().then((res) => {
@@ -2587,6 +2636,7 @@ export default function App() {
           onExportExcel={() => void handleExportExcel()}
           onExportJson={handleExportJson}
           onImportJson={handleImportJsonFile}
+          onRestoreCloudSnapshot={handleRestoreCloudSnapshot}
           onNotify={showToast}
           onClose={() => setMenuOpen(false)}
         />
@@ -2638,18 +2688,26 @@ export default function App() {
           </Suspense>
         )}
 
-        <ConfirmDialog
-          open={Boolean(pendingImportTrip)}
-          title="Import shared trip backup?"
-          description={
-            pendingImportTrip
-              ? `Update "${pendingImportTrip.title}" (${pendingImportTrip.code})? Your personal wallet and private packing list stay untouched.`
-              : ''
-          }
-          confirmLabel="Import Update"
-          onCancel={() => setPendingImportTrip(null)}
-          onConfirm={() => void confirmImportJson()}
-        />
+        {(() => {
+          const importDropRisks = analyzeBackupDropRisks(activeTrip, pendingImportTrip);
+          return (
+            <ConfirmDialog
+              open={Boolean(pendingImportTrip)}
+              title="Import shared trip backup?"
+              description={
+                pendingImportTrip
+                  ? `Update "${pendingImportTrip.title}" (${pendingImportTrip.code})? Your personal wallet and private packing list stay untouched, and your current cloud copy is archived automatically.`
+                  : ''
+              }
+              warningTitle="Warning: this backup has fewer items than your current trip"
+              warningItems={importDropRisks.map((w) => w.message)}
+              confirmLabel={importDropRisks.length > 0 ? 'Import Anyway' : 'Import Update'}
+              destructive={importDropRisks.length > 0}
+              onCancel={() => setPendingImportTrip(null)}
+              onConfirm={() => void confirmImportJson()}
+            />
+          );
+        })()}
 
         <Toast
           open={toast.open}
