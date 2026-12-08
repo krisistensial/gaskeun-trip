@@ -25,6 +25,6 @@ export function getSpotlightVideoUrl(kind: SpotlightVideoKind): string {
   const base = import.meta.env.BASE_URL || '/';
   const cleanBase = base.endsWith('/') ? base : `${base}/`;
   return kind === 'marketing'
-    ? `${cleanBase}videos/gaskeun-marketing.mp4`
-    : `${cleanBase}videos/gaskeun-tutorial.mp4`;
+    ? `${cleanBase}videos/gaskeun-marketing.mp4?v=2`
+    : `${cleanBase}videos/gaskeun-tutorial.mp4?v=1`;
 }
