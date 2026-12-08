@@ -18,6 +18,7 @@ import {
   Lock,
   LogOut,
   MessageCircle,
+  PlayCircle,
   RefreshCw,
   RotateCcw,
   Settings2,
@@ -102,6 +103,7 @@ export interface TripMenuSheetProps {
   onOpenChat?: () => void;
   onOpenRecap?: () => void;
   onStartTour?: () => void;
+  onWatchVideo?: (kind: 'marketing' | 'tutorial') => void;
   onToggleViewOnlyMode?: (next: boolean) => void;
   onPhaseChange: (phase: HomePhase) => void;
   onUpdateActiveAvatar: (avatarDataUrl: string) => void;
@@ -137,6 +139,7 @@ export function TripMenuSheet({
   onOpenChat,
   onOpenRecap,
   onStartTour,
+  onWatchVideo,
   onToggleViewOnlyMode,
   onPhaseChange,
   onUpdateActiveAvatar,
@@ -858,6 +861,31 @@ export function TripMenuSheet({
               </span>
             </span>
             <Badge tone="neutral">Start</Badge>
+          </button>
+        )}
+
+        {onWatchVideo && (
+          <button
+            type="button"
+            className="gk-menu-item tactile"
+            onClick={() => {
+              triggerFeedback('tap');
+              onClose();
+              onWatchVideo('tutorial');
+            }}
+          >
+            <span className="gk-menu-item__left">
+              <span className="gk-menu-item__icon">
+                <PlayCircle size={18} strokeWidth={1.85} />
+              </span>
+              <span>
+                <div className="gk-menu-item__title">Video Walkthrough</div>
+                <div className="gk-menu-item__sub">
+                  Watch the 60-second GASKEUN! video guide
+                </div>
+              </span>
+            </span>
+            <Badge tone="neutral">Watch</Badge>
           </button>
         )}
 

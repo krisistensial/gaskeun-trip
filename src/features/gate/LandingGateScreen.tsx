@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Plus } from 'lucide-react';
+import { ArrowRight, Play, Plus } from 'lucide-react';
 import { Button, GlassCard } from '../../components/atoms';
 import { normalizeTripCode } from '../../services/tripFactory';
 import type { SharedTrip } from '../../types/trip';
@@ -10,6 +10,7 @@ export interface LandingGateScreenProps {
   initialCode?: string;
   onJoinCode: (code: string) => Promise<boolean>;
   onOpenCreate: () => void;
+  onWatchPromo?: () => void;
 }
 
 export function LandingGateScreen({
@@ -17,6 +18,7 @@ export function LandingGateScreen({
   initialCode = '',
   onJoinCode,
   onOpenCreate,
+  onWatchPromo,
 }: LandingGateScreenProps) {
   const [code, setCode] = useState(initialCode);
   const [error, setError] = useState('');
@@ -152,6 +154,17 @@ export function LandingGateScreen({
           </div>
         )}
       </div>
+
+      {onWatchPromo && (
+        <Button
+          variant="ghost"
+          size="sm"
+          leftIcon={<Play size={14} strokeWidth={2.2} />}
+          onClick={onWatchPromo}
+        >
+          Watch Intro Video
+        </Button>
+      )}
 
       <p className="gate-footer-note">No sign-up needed · Private to your crew</p>
     </section>

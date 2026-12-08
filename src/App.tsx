@@ -14,6 +14,7 @@ import { Avatar, ConfirmDialog, GaskeunLoader, Toast, type ToastTone } from './c
 import { ExpandingGlassDock } from './components/organisms/ExpandingGlassDock';
 import { OnboardingTour } from './components/organisms/OnboardingTour';
 import { TripMenuSheet, type HomePhase } from './components/organisms/TripMenuSheet';
+import { VideoSpotlightModal } from './components/organisms/VideoSpotlightModal';
 import { OverlayProvider } from './context/OverlayContext';
 import { useKeyboardOffset } from './hooks/useVisualViewport';
 import { LandingGateScreen } from './features/gate/LandingGateScreen';
@@ -122,6 +123,11 @@ import {
   subscribeToTripPresence,
 } from './services/supabaseSync';
 import { buildInviteUrl } from './services/tripFactory';
+import {
+  hasSeenSpotlightVideo,
+  markSpotlightVideoSeen,
+  type SpotlightVideoKind,
+} from './services/videoModals';
 import {
   analyzeBackupDropRisks,
   type TripSnapshotSummary,
@@ -241,6 +247,12 @@ export default function App() {
 
   const [activeRouteTarget, setActiveRouteTarget] = useState<RouteTarget | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
+  const [bootstrapDone, setBootstrapDone] = useState(false);
+  const [videoModal, setVideoModal] = useState<{
+    open: boolean;
+    kind: SpotlightVideoKind;
+    autoOpened: boolean;
+  }>({ open: false, kind: 'marketing', autoOpened: true });
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [hasMoreOlderChat, setHasMoreOlderChat] = useState(false);
@@ -308,6 +320,16 @@ export default function App() {
   const lastPushTripBroadcastMsRef = useRef<number>(0);
   const pushChainRef = useRef<Promise<void>>(Promise.resolve());
   const shellRef = useRef<HTMLElement | null>(null);
+
+  // Option B: Show Marketing promo video pop-up once on initial Landing Gate visit
+  useEffect(() => {
+    if (!bootstrapDone || route !== 'landing') return;
+    if (hasSeenSpotlightVideo('marketing')) return;
+    const timer = window.setTimeout(() => {
+      setVideoModal({ open: true, kind: 'marketing', autoOpened: true });
+    }, 420);
+    return () => window.clearTimeout(timer);
+  }, [bootstrapDone, route]);
 
   // Initialize root history marker (`depth: 0`) so Android/PWA hardware Back exits cleanly only at root
   useEffect(() => {
@@ -494,6 +516,8 @@ export default function App() {
         }
       } catch {
         // Fallback cleanly to in-memory pilot seed
+      } finally {
+        if (alive) setBootstrapDone(true);
       }
     })();
     return () => {
@@ -2370,6 +2394,9 @@ export default function App() {
               savedTrips={visibleSavedTrips}
               onJoinCode={handleJoinCode}
               onOpenCreate={() => setRoute('create')}
+              onWatchPromo={() =>
+                setVideoModal({ open: true, kind: 'marketing', autoOpened: false })
+              }
             />
           )}
 
@@ -2612,6 +2639,7 @@ export default function App() {
           onOpenChat={() => setChatOpen(true)}
           onOpenRecap={() => setRecapOpen(true)}
           onStartTour={handleStartTour}
+          onWatchVideo={(kind) => setVideoModal({ open: true, kind, autoOpened: false })}
           onToggleViewOnlyMode={handleToggleViewOnlyMode}
           onPhaseChange={(next) => {
             triggerFeedback('tap');
@@ -2789,12 +2817,32 @@ export default function App() {
             setActiveTab('home');
             window.scrollTo({ top: 0, behavior: 'smooth' });
             showToast('You are all set! Have an awesome trip', 'success');
+            if (!hasSeenSpotlightVideo('tutorial')) {
+              window.setTimeout(() => {
+                setVideoModal({ open: true, kind: 'tutorial', autoOpened: true });
+              }, 360);
+            }
           }}
           onSkip={() => {
             markTourCompleted(activeTrip.code, activeMemberId);
             setTourOpen(false);
             setActiveTab('home');
             window.scrollTo({ top: 0, behavior: 'smooth' });
+            if (!hasSeenSpotlightVideo('tutorial')) {
+              window.setTimeout(() => {
+                setVideoModal({ open: true, kind: 'tutorial', autoOpened: true });
+              }, 360);
+            }
+          }}
+        />
+
+        <VideoSpotlightModal
+          open={videoModal.open}
+          kind={videoModal.kind}
+          autoOpened={videoModal.autoOpened}
+          onClose={() => {
+            markSpotlightVideoSeen(videoModal.kind);
+            setVideoModal((prev) => ({ ...prev, open: false }));
           }}
         />
       </div>
