@@ -122,6 +122,35 @@ describe('Plan Utilities — mapsValidator & closedDays Detection', () => {
       });
       expect(savedRemoved.coverUrl).toBeUndefined();
     });
+
+    it('preserves numeric costEstimate (including 0 for Free) and omits when undefined', () => {
+      const paid = buildSavedPlanItem({
+        draft: { ...baseDraft, costEstimate: 35000 },
+        selectedDay: day3,
+        showEndTime: false,
+        notesHtml: '',
+        hasNoteText: false,
+      });
+      expect(paid.costEstimate).toBe(35000);
+
+      const free = buildSavedPlanItem({
+        draft: { ...baseDraft, costEstimate: 0 },
+        selectedDay: day3,
+        showEndTime: false,
+        notesHtml: '',
+        hasNoteText: false,
+      });
+      expect(free.costEstimate).toBe(0);
+
+      const blank = buildSavedPlanItem({
+        draft: { ...baseDraft, costEstimate: undefined },
+        selectedDay: day3,
+        showEndTime: false,
+        notesHtml: '',
+        hasNoteText: false,
+      });
+      expect(blank.costEstimate).toBeUndefined();
+    });
   });
 
   describe('formatPlanTableTime', () => {

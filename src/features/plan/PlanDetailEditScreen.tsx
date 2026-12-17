@@ -7,6 +7,7 @@ import {
   ListChecks,
   MapPin,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -20,6 +21,7 @@ import {
 import { ImageSourceSheet } from '../../components/organisms/ImageSourceSheet';
 import { PhotoCropperSheet } from '../../components/organisms/PhotoCropperSheet';
 import { useRegisterOverlay } from '../../context/OverlayContext';
+import { formatCompactIDR, formatIDRNumber } from '../../services/ledger';
 import { uploadSharedImage } from '../../services/mediaUploader';
 import type { CroppedImageResult } from '../../services/photoCrop';
 import { getGoogleMapsRouteUrl, hasGoogleMapsRoute } from '../../services/planSchedule';
@@ -564,6 +566,11 @@ export function PlanDetailEditScreen({
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <Badge tone="matcha">{draft.type}</Badge>
           {draft.status === 'done' && <Badge tone="mint">Done</Badge>}
+          {draft.costEstimate !== undefined && (
+            <Badge tone={draft.costEstimate === 0 ? 'mint' : 'neutral'}>
+              {draft.costEstimate === 0 ? 'Free' : `Est. ${formatCompactIDR(draft.costEstimate)}`}
+            </Badge>
+          )}
           <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>
             {selectedDay?.isIdeas
               ? 'Ideas'
@@ -619,6 +626,44 @@ export function PlanDetailEditScreen({
                 : undefined
             }
             onChange={(e) => setDraft((prev) => ({ ...prev, mapsUrl: e.target.value }))}
+          />
+
+          <Input
+            id="detail-cost"
+            label="Estimated Cost (IDR)"
+            inputMode="numeric"
+            placeholder="e.g. 35.000 (0 = Free, blank = —)"
+            value={draft.costEstimate !== undefined ? formatIDRNumber(draft.costEstimate) : ''}
+            leftIcon={<Wallet size={16} strokeWidth={1.8} />}
+            rightSlot={
+              draft.costEstimate === 0 ? (
+                <Badge tone="mint">Free</Badge>
+              ) : draft.costEstimate !== undefined ? (
+                <button
+                  type="button"
+                  aria-label="Clear estimated cost"
+                  onClick={() => setDraft((prev) => ({ ...prev, costEstimate: undefined }))}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    padding: 4,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={14} strokeWidth={2.2} />
+                </button>
+              ) : undefined
+            }
+            onChange={(e) => {
+              const digitsOnly = e.target.value.replace(/[^\d]/g, '');
+              setDraft((prev) => ({
+                ...prev,
+                costEstimate: digitsOnly === '' ? undefined : Number(digitsOnly),
+              }));
+            }}
           />
         </>
       ) : (

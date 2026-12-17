@@ -90,6 +90,10 @@ export function buildSavedPlanItem(params: {
     title: draft.title.trim() || 'Untitled Stop',
     endTime: showEndTime ? draft.endTime : undefined,
     coverUrl: cleanCoverUrl,
+    costEstimate:
+      typeof draft.costEstimate === 'number' && Number.isFinite(draft.costEstimate)
+        ? Math.max(0, Math.round(draft.costEstimate))
+        : undefined,
     mapsVerified: isValidMapsUrl(draft.mapsUrl),
     status: selectedDay?.isIdeas
       ? 'idea'
