@@ -1105,12 +1105,37 @@ export function HomeScreen({
                       <span className="ticket-drop-cell__leg">{leg.label}</span>
                       <span className="ticket-drop-cell__route">{leg.route}</span>
                     </div>
-                    <div className="ticket-drop-timer">
-                      {leg.status === 'booked' && (
-                        <Check size={14} strokeWidth={2.5} style={{ flexShrink: 0 }} />
-                      )}
-                      <span>{formatCompactLegCountdown(leg)}</span>
-                    </div>
+                    {leg.status === 'upcoming' || leg.status === 'soon' ? (
+                      <div
+                        className="ticket-drop-timer ticket-drop-timer--segments"
+                        aria-label={formatCompactLegCountdown(leg)}
+                      >
+                        {(leg.countdown.days > 0
+                          ? [
+                              { val: String(leg.countdown.days), unit: 'd' },
+                              { val: leg.countdown.hours, unit: 'h' },
+                              { val: leg.countdown.minutes, unit: 'm' },
+                            ]
+                          : [
+                              { val: leg.countdown.hours, unit: 'h' },
+                              { val: leg.countdown.minutes, unit: 'm' },
+                              { val: leg.countdown.seconds, unit: 's' },
+                            ]
+                        ).map((seg) => (
+                          <span key={seg.unit} className="ticket-drop-seg" aria-hidden="true">
+                            <span>{seg.val}</span>
+                            <span className="ticket-drop-unit">{seg.unit}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="ticket-drop-timer">
+                        {leg.status === 'booked' && (
+                          <Check size={16} strokeWidth={2.5} style={{ flexShrink: 0 }} />
+                        )}
+                        <span>{formatCompactLegCountdown(leg)}</span>
+                      </div>
+                    )}
                     <div className="ticket-drop-cell__meta">
                       {leg.status === 'booked'
                         ? 'Ready to board'
