@@ -889,10 +889,10 @@
 /* --- 03b Plan Table View --- */
 .plan-table-row {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) auto;
+  grid-template-columns: 5.85rem minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 11px 12px;
   border-bottom: 1px solid var(--hairline);
   width: 100%;
   min-width: 0;
@@ -911,8 +911,12 @@
 
 .plan-table-time {
   font-family: var(--font-display);
-  font-size: 14px;
+  font-size: 0.7rem;
   font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   color: var(--brand-forest);
 }
 

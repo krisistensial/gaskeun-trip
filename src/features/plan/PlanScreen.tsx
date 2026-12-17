@@ -35,7 +35,7 @@ import {
   resolvePlanLiveState,
 } from '../../services/planSchedule';
 import { useBackHandler } from '../../services/pwaHistory';
-import { isClosedOnDate } from '../../services/planUtils';
+import { formatPlanTableTime, isClosedOnDate } from '../../services/planUtils';
 import type {
   ContentIdea,
   ContentIdeaStatus,
@@ -1330,11 +1330,11 @@ export function PlanScreen({
                       onClick={() => setActiveIdeaModal(idea)}
                     >
                       <span className="plan-table-time plan-table-time--content">
-                        {idea.time || '—'}
+                        {formatPlanTableTime(idea.time)}
                       </span>
                       <span
                         style={{
-                          fontSize: 13.5,
+                          fontSize: 12.5,
                           fontWeight: 600,
                           color: '#7A4A0E',
                           overflow: 'hidden',
@@ -1364,10 +1364,12 @@ export function PlanScreen({
                     className="plan-table-row tactile"
                     onClick={() => setEditingStopId(stop.id)}
                   >
-                    <span className="plan-table-time">{stop.startTime}</span>
+                    <span className="plan-table-time">
+                      {formatPlanTableTime(stop.startTime, stop.endTime)}
+                    </span>
                     <span
                       style={{
-                        fontSize: 13.5,
+                        fontSize: 12.5,
                         fontWeight: 600,
                         color: 'var(--text-primary)',
                         overflow: 'hidden',
@@ -1382,7 +1384,7 @@ export function PlanScreen({
                     <span
                       style={{
                         fontFamily: 'var(--font-display)',
-                        fontSize: 13,
+                        fontSize: 12,
                         fontWeight: 600,
                         color: 'var(--text-secondary)',
                         textAlign: 'right',

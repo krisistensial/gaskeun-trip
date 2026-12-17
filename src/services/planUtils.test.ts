@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlanItem, TripDay } from '../types/trip';
 import {
   buildSavedPlanItem,
+  formatPlanTableTime,
   isClosedOnDate,
   isValidMapsUrl,
   normalizeExternalUrl,
@@ -120,6 +121,16 @@ describe('Plan Utilities — mapsValidator & closedDays Detection', () => {
         hasNoteText: false,
       });
       expect(savedRemoved.coverUrl).toBeUndefined();
+    });
+  });
+
+  describe('formatPlanTableTime', () => {
+    it('formats start and end times cleanly as single-line 00:00 - 02:00 ranges', () => {
+      expect(formatPlanTableTime('00:00', '02:00')).toBe('00:00 - 02:00');
+      expect(formatPlanTableTime('09:14', '18:20')).toBe('09:14 - 18:20');
+      expect(formatPlanTableTime('19:00', '')).toBe('19:00');
+      expect(formatPlanTableTime('19:00', undefined)).toBe('19:00');
+      expect(formatPlanTableTime('', '10:00')).toBe('—');
     });
   });
 });

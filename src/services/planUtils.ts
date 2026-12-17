@@ -100,3 +100,15 @@ export function buildSavedPlanItem(params: {
     notes: hasNoteText ? draft.notes : [],
   };
 }
+
+/**
+ * Formats start & optional end time as a single aligned range (`00:00 - 02:00`)
+ * for the Plan Table view.
+ */
+export function formatPlanTableTime(startTime?: string | null, endTime?: string | null): string {
+  const start = String(startTime ?? '').trim();
+  const end = String(endTime ?? '').trim();
+  if (!start) return '—';
+  if (end) return `${start} - ${end}`;
+  return start;
+}

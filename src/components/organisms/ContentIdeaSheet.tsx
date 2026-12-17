@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowUpRight,
   CalendarDays,
@@ -71,9 +71,24 @@ export function ContentIdeaSheet({
   const [imageSourceOpen, setImageSourceOpen] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const wasOpenRef = useRef(false);
+  const lastIdeaIdRef = useRef<string | null>(null);
+  const fallbackDayId = tripDays[0]?.id || 'day-1';
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      lastIdeaIdRef.current = null;
+      return;
+    }
+    const currentIdeaId = idea?.id ?? null;
+    if (wasOpenRef.current && lastIdeaIdRef.current === currentIdeaId) {
+      // Never wipe user edits if a background Realtime sync updates trip.days while sheet is open
+      return;
+    }
+    wasOpenRef.current = true;
+    lastIdeaIdRef.current = currentIdeaId;
+
     if (idea) {
       setReferenceUrl(idea.referenceUrl);
       setTitle(idea.title);
@@ -82,7 +97,7 @@ export function ContentIdeaSheet({
       setCustomThumb(Boolean(idea.thumbnailUrl && idea.thumbnailUrl !== extractAutoThumbnail(idea.referenceUrl)));
       setStatus(idea.status);
       setShowInPlan(idea.showInPlan);
-      setDayId(idea.dayId || defaultDayId || tripDays[0]?.id || 'day-1');
+      setDayId(idea.dayId || defaultDayId || fallbackDayId);
       setTime(idea.time ?? '');
     } else {
       setReferenceUrl('');
@@ -92,13 +107,13 @@ export function ContentIdeaSheet({
       setCustomThumb(false);
       setStatus('to-shoot');
       setShowInPlan(false);
-      setDayId(defaultDayId || tripDays[0]?.id || 'day-1');
+      setDayId(defaultDayId || fallbackDayId);
       setTime('');
     }
     setCropFile(null);
     setUploadingCover(false);
     setConfirmDelete(false);
-  }, [open, idea, defaultDayId, tripDays]);
+  }, [open, idea, defaultDayId, fallbackDayId]);
 
   const detected = useMemo(() => detectContentPlatform(referenceUrl), [referenceUrl]);
   const platformLabel = formatPlatformLabel(detected.platform, detected.normalizedUrl);
