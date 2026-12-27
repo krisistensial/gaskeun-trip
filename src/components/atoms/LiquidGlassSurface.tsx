@@ -1,6 +1,5 @@
-import { useMemo, type CSSProperties, type ReactNode } from 'react';
-import { LiquidGlass } from 'quick-liquid/react';
-import type { GlassQuality, LiquidGlassConfig } from 'quick-liquid';
+import { type CSSProperties, type ReactNode } from 'react';
+import type { GlassQuality } from 'quick-liquid';
 import './LiquidGlassSurface.css';
 
 export function canUseSvgLiquidGlass(): boolean {
@@ -23,10 +22,6 @@ export function sanitizeSvgFilterId(rawId: string): string {
   return `gk-lens-${cleaned || 'glass'}`;
 }
 
-/**
- * Generates an RGBA optical displacement map (data URL) for `<feDisplacementMap>`
- * when callers need a standalone lightweight lens map outside `quick-liquid`.
- */
 export function buildConvexLensMapDataUrl(
   width: number,
   height: number,
@@ -115,10 +110,9 @@ export interface LiquidGlassSurfaceProps {
   bezelWidth?: number;
   thickness?: number;
   magnification?: number;
-  /** Chromatic edge dispersion intensity (0..1, e.g. 0.16 for subtle prismatic bezel rim) */
   chromaticAberration?: number;
   blurAmount?: number;
-  /** Saturation multiplier or percentage (accepts e.g. 1.85 or 185) */
+  /** Saturation multiplier or percentage (accepts e.g. 2.1 or 210) */
   saturation?: number;
   tintOpacity?: number;
   edgeHighlight?: number;
@@ -141,113 +135,37 @@ export function normalizeSaturationRatio(saturation = 180): number {
 }
 
 /**
- * High-optics Liquid Glass Surface powered by `quick-liquid`:
- * - Vector Snell's Law refraction & curved bezel LUT
- * - Delicate RGB edge dispersion at the curved rim
- * - Conic Fresnel specular catchlight tuned for GASKEUN!'s bright Matcha canvas
- * - Keeps host element free of `backdrop-filter` / opaque fills so inner `.ql-lens`
- *   samples and bends the live page backdrop without Chromium compositor blocking
+ * Clean Translucent Blur Surface:
+ * Pure GPU backdrop blur + rich saturation without optical SVG refraction,
+ * rim glare rings, or milky frosted fog.
  */
 export function LiquidGlassSurface({
   children,
-  cornerRadius = 30,
-  displacementScale = 28,
-  bezelWidth = 24,
-  thickness = 24,
-  magnification = 1.04,
-  chromaticAberration = 0.16,
-  blurAmount = 2,
-  saturation = 185,
-  tintOpacity = 0.1,
-  edgeHighlight = 0.95,
-  specularStrength = 0.38,
-  fresnelPower = 2.0,
-  elevation = 1.15,
-  appearance = 'light',
-  quality = 'high',
-  liquidPress,
-  hoverLighting = false,
-  cursorTracking = false,
+  cornerRadius = 999,
+  blurAmount = 18,
+  saturation = 210,
+  tintOpacity = 0.06,
   className = '',
   fallbackClassName = '',
   style,
 }: LiquidGlassSurfaceProps) {
-  const canUseRuntimeGlass =
-    typeof window !== 'undefined' &&
-    typeof document !== 'undefined' &&
-    !(
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    );
+  const satPct = Math.round(normalizeSaturationRatio(saturation) * 100);
+  const topAlpha = Math.min(0.3, Math.max(0.02, tintOpacity * 1.6));
+  const midAlpha = Math.min(0.18, Math.max(0.01, tintOpacity * 0.55));
+  const botAlpha = Math.min(0.24, Math.max(0.02, tintOpacity * 1.1));
 
-  const glassConfig = useMemo<Partial<LiquidGlassConfig>>(
-    () => ({
-      material: 'clear',
-      appearance,
-      borderRadius: cornerRadius,
-      blur: blurAmount,
-      saturation: normalizeSaturationRatio(saturation),
-      tint: '250, 253, 251',
-      tintOpacity,
-      backdropLuminance: appearance === 'dark' ? 0.18 : 0.72,
-      refractionStrength: displacementScale,
-      bezelWidth,
-      thickness,
-      magnification,
-      ior: 1.52,
-      chromaticAberration,
-      dispersionMode: chromaticAberration > 0 ? 'exact' : 'auto',
-      lightAngle: -38,
-      edgeHighlight,
-      specularStrength,
-      fresnelPower,
-      elevation,
-      quality,
-      hoverLighting,
-      cursorTracking,
-      refractionMode: canUseSvgLiquidGlass() ? 'auto' : 'css',
-      respectPreferences: true,
-    }),
-    [
-      appearance,
-      bezelWidth,
-      blurAmount,
-      chromaticAberration,
-      cornerRadius,
-      cursorTracking,
-      displacementScale,
-      edgeHighlight,
-      elevation,
-      fresnelPower,
-      hoverLighting,
-      magnification,
-      quality,
-      saturation,
-      specularStrength,
-      thickness,
-      tintOpacity,
-    ],
-  );
-
-  if (!canUseRuntimeGlass) {
-    return (
-      <div className={fallbackClassName} style={{ width: '100%', height: '100%', ...style }}>
-        {children}
-      </div>
-    );
-  }
-
-  // IMPORTANT: Never merge `fallbackClassName` onto the `<LiquidGlass>` host!
-  // Fallback CSS classes set `backdrop-filter: blur(...)` on the outer host, which
-  // blocks Chromium from compositing `.ql-lens`'s inner `backdrop-filter: url(#...)`.
   return (
-    <LiquidGlass
-      className={`gk-lens-host ${className}`.trim()}
-      config={glassConfig}
-      liquidPress={liquidPress}
-      style={style}
+    <div
+      className={`gk-blur-surface ${className} ${fallbackClassName}`.trim()}
+      style={{
+        borderRadius: `${cornerRadius}px`,
+        background: `linear-gradient(162deg, rgba(255,255,255,${topAlpha.toFixed(3)}) 0%, rgba(255,255,255,${midAlpha.toFixed(3)}) 55%, rgba(255,255,255,${botAlpha.toFixed(3)}) 100%)`,
+        backdropFilter: `blur(${blurAmount}px) saturate(${satPct}%)`,
+        WebkitBackdropFilter: `blur(${blurAmount}px) saturate(${satPct}%)`,
+        ...style,
+      }}
     >
       {children}
-    </LiquidGlass>
+    </div>
   );
 }

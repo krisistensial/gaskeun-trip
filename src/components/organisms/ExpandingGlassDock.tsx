@@ -208,23 +208,10 @@ export function ExpandingGlassDock({
       >
         <LiquidGlassSurface
           cornerRadius={999}
-          displacementScale={0}
-          bezelWidth={14}
-          thickness={14}
-          magnification={1}
-          chromaticAberration={0}
-          blurAmount={14}
+          blurAmount={18}
           saturation={210}
-          tintOpacity={0.035}
-          edgeHighlight={0.94}
-          specularStrength={0.36}
-          fresnelPower={2.2}
-          elevation={1.2}
-          appearance="light"
-          hoverLighting
-          cursorTracking
+          tintOpacity={0.05}
           className="gk-dock-lgr-host"
-          fallbackClassName="gk-dock-fallback"
         >
           <nav
             ref={navRef}
@@ -270,24 +257,10 @@ export function ExpandingGlassDock({
         >
           <LiquidGlassSurface
             cornerRadius={999}
-            displacementScale={0}
-            bezelWidth={14}
-            thickness={14}
-            magnification={1}
-            chromaticAberration={0}
-            blurAmount={14}
+            blurAmount={18}
             saturation={210}
-            tintOpacity={0.035}
-            edgeHighlight={0.94}
-            specularStrength={0.38}
-            fresnelPower={2.2}
-            elevation={1.2}
-            appearance="light"
-            hoverLighting
-            cursorTracking
-            liquidPress={{ scale: 0.88, squish: 0.04 }}
+            tintOpacity={0.05}
             className="gk-dock-chat-lgr-host"
-            fallbackClassName="gk-dock-chat-fallback"
           >
             <button
               type="button"

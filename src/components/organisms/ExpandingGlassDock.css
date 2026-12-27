@@ -197,6 +197,11 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.gk-dock-chat-btn:active {
+  transform: scale(0.9);
 }
 
 .gk-dock-chat-badge {
