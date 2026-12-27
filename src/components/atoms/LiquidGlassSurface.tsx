@@ -1,12 +1,6 @@
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react';
+import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import { LiquidGlass } from 'quick-liquid/react';
+import type { GlassQuality, LiquidGlassConfig } from 'quick-liquid';
 import './LiquidGlassSurface.css';
 
 export function canUseSvgLiquidGlass(): boolean {
@@ -31,10 +25,7 @@ export function sanitizeSvgFilterId(rawId: string): string {
 
 /**
  * Generates an RGBA optical displacement map (data URL) for `<feDisplacementMap>`
- * modeling a calm, crystal-clear glass pane with a thin clear curved water/glass edge:
- * - Optically flat neutral (128, 128) across the entire interior so text, icons & background stay calm
- * - Smooth monotonic refractive pull strictly within the outer `bezelWidth` (~8–10px) rim stroke,
- *   never inverting or mirroring the underlying image
+ * when callers need a standalone lightweight lens map outside `quick-liquid`.
  */
 export function buildConvexLensMapDataUrl(
   width: number,
@@ -58,7 +49,6 @@ export function buildConvexLensMapDataUrl(
   const r = Math.min(cornerRadius, halfW, halfH);
   const bx = Math.max(0, halfW - r);
   const by = Math.max(0, halfH - r);
-  // Keep bezel strictly a thin outer rim stroke (never eating into the calm clear center)
   const bezel = Math.max(5, Math.min(bezelWidth, Math.min(halfW, halfH) * 0.36));
 
   for (let y = 0; y < h; y++) {
@@ -96,9 +86,7 @@ export function buildConvexLensMapDataUrl(
       let dx = 0;
       let dy = 0;
       if (distInside < bezel) {
-        // t: 0 at inner edge of rim stroke -> 1 at outer glass edge
         const t = 1 - distInside / bezel;
-        // Smooth water-meniscus bend (quadratic ease-in so interior transition is seamless, no fold/mirror)
         const bend = t * t;
         dx = -nx * bend;
         dy = -ny * bend;
@@ -125,72 +113,114 @@ export interface LiquidGlassSurfaceProps {
   cornerRadius?: number;
   displacementScale?: number;
   bezelWidth?: number;
-  /** Optional chromatic split (defaults to 0 for pure clean water/glass refraction with zero RGB glitch) */
+  thickness?: number;
+  /** Chromatic edge dispersion intensity (0..1, e.g. 0.12 for subtle prismatic bezel rim) */
   chromaticAberration?: number;
   blurAmount?: number;
+  /** Saturation multiplier or percentage (accepts e.g. 1.8 or 180) */
   saturation?: number;
+  tintOpacity?: number;
+  edgeHighlight?: number;
+  specularStrength?: number;
+  fresnelPower?: number;
+  elevation?: number;
+  appearance?: 'light' | 'dark' | 'auto';
+  quality?: GlassQuality;
+  liquidPress?: boolean | { scale?: number; squish?: number };
+  hoverLighting?: boolean;
   className?: string;
   fallbackClassName?: string;
   style?: CSSProperties;
 }
 
+export function normalizeSaturationRatio(saturation = 180): number {
+  if (!Number.isFinite(saturation) || saturation <= 0) return 1.5;
+  return saturation > 4 ? saturation / 100 : saturation;
+}
+
 /**
- * Pure Clear Liquid Glass Surface:
- * - Calm, crystal-clear center with gentle glass tint & subtle blur
- * - Thin curved clear rim stroke (~8–10px) that optically bends passing background elements
- *   like clear water/glass without mirroring or RGB glitch artifacts
+ * High-optics Liquid Glass Surface powered by `quick-liquid`:
+ * - Vector Snell's Law refraction & curved bezel LUT
+ * - Delicate RGB edge dispersion at the curved rim
+ * - Conic Fresnel specular catchlight tuned for GASKEUN!'s bright Matcha canvas
+ * - Automatic CSS frost fallback outside Chromium / under reduced motion
  */
 export function LiquidGlassSurface({
   children,
   cornerRadius = 30,
-  displacementScale = 22,
-  bezelWidth = 9,
-  chromaticAberration = 0,
-  blurAmount = 1.15,
-  saturation = 190,
+  displacementScale = 24,
+  bezelWidth = 18,
+  thickness = 20,
+  chromaticAberration = 0.12,
+  blurAmount = 3,
+  saturation = 180,
+  tintOpacity = 0.16,
+  edgeHighlight = 0.94,
+  specularStrength = 0.32,
+  fresnelPower = 2.2,
+  elevation = 1.15,
+  appearance = 'light',
+  quality = 'high',
+  liquidPress,
+  hoverLighting = false,
   className = '',
   fallbackClassName = '',
   style,
 }: LiquidGlassSurfaceProps) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const reactId = useId();
-  const filterId = useMemo(() => sanitizeSvgFilterId(reactId), [reactId]);
-  const [size, setSize] = useState<{ width: number; height: number }>({
-    width: cornerRadius >= 900 ? 56 : 340,
-    height: cornerRadius >= 900 ? 56 : 56,
-  });
+  const canUseRuntimeGlass =
+    typeof window !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    !(
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
 
-  const enabled = canUseSvgLiquidGlass();
+  const glassConfig = useMemo<Partial<LiquidGlassConfig>>(
+    () => ({
+      material: 'clear',
+      appearance,
+      borderRadius: cornerRadius,
+      blur: blurAmount,
+      saturation: normalizeSaturationRatio(saturation),
+      tint: '255, 255, 255',
+      tintOpacity,
+      backdropLuminance: appearance === 'dark' ? 0.18 : 0.72,
+      refractionStrength: displacementScale,
+      bezelWidth,
+      thickness,
+      ior: 1.5,
+      chromaticAberration,
+      dispersionMode: chromaticAberration > 0 ? 'exact' : 'auto',
+      lightAngle: -36,
+      edgeHighlight,
+      specularStrength,
+      fresnelPower,
+      elevation,
+      quality,
+      hoverLighting,
+      refractionMode: canUseSvgLiquidGlass() ? 'auto' : 'css',
+      respectPreferences: true,
+    }),
+    [
+      appearance,
+      bezelWidth,
+      blurAmount,
+      chromaticAberration,
+      cornerRadius,
+      displacementScale,
+      edgeHighlight,
+      elevation,
+      fresnelPower,
+      hoverLighting,
+      quality,
+      saturation,
+      specularStrength,
+      thickness,
+      tintOpacity,
+    ],
+  );
 
-  useEffect(() => {
-    if (!enabled) return;
-    const el = hostRef.current;
-    if (!el) return;
-
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width >= 16 && rect.height >= 16) {
-        setSize((prev) =>
-          Math.abs(prev.width - rect.width) > 1 || Math.abs(prev.height - rect.height) > 1
-            ? { width: Math.round(rect.width), height: Math.round(rect.height) }
-            : prev,
-        );
-      }
-    };
-
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [enabled]);
-
-  const lensMapUrl = useMemo(() => {
-    if (!enabled) return '';
-    return buildConvexLensMapDataUrl(size.width, size.height, cornerRadius, bezelWidth);
-  }, [enabled, size.width, size.height, cornerRadius, bezelWidth]);
-
-  if (!enabled || !lensMapUrl) {
+  if (!canUseRuntimeGlass) {
     return (
       <div className={fallbackClassName} style={{ width: '100%', height: '100%', ...style }}>
         {children}
@@ -198,104 +228,14 @@ export function LiquidGlassSurface({
     );
   }
 
-  const effectiveRadius = Math.min(cornerRadius, size.height / 2);
-  const ca = Math.max(0, Math.min(0.06, chromaticAberration));
-  const scaleR = Math.round(displacementScale * (1 + ca) * 10) / 10;
-  const scaleG = displacementScale;
-  const scaleB = Math.round(displacementScale * (1 - ca) * 10) / 10;
-
   return (
-    <div
-      ref={hostRef}
-      className={`gk-lens-host ${className}`.trim()}
-      style={{
-        borderRadius: `${effectiveRadius}px`,
-        backdropFilter: `url(#${filterId}) blur(${blurAmount}px) saturate(${saturation}%) brightness(1.04)`,
-        WebkitBackdropFilter: `url(#${filterId}) blur(${blurAmount}px) saturate(${saturation}%) brightness(1.04)`,
-        ...style,
-      }}
+    <LiquidGlass
+      className={`gk-lens-host ${fallbackClassName} ${className}`.trim()}
+      config={glassConfig}
+      liquidPress={liquidPress}
+      style={style}
     >
-      <svg className="gk-lens-svg" width="0" height="0" aria-hidden="true">
-        <defs>
-          <filter
-            id={filterId}
-            x="0%"
-            y="0%"
-            width="100%"
-            height="100%"
-            colorInterpolationFilters="sRGB"
-          >
-            <feImage
-              href={lensMapUrl}
-              x="0"
-              y="0"
-              width="100%"
-              height="100%"
-              preserveAspectRatio="none"
-              result="LENS_MAP"
-            />
-            {ca > 0 ? (
-              <>
-                <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="LENS_MAP"
-                  scale={scaleR}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                  result="DISP_R"
-                />
-                <feColorMatrix
-                  in="DISP_R"
-                  type="matrix"
-                  values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
-                  result="CH_R"
-                />
-                <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="LENS_MAP"
-                  scale={scaleG}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                  result="DISP_G"
-                />
-                <feColorMatrix
-                  in="DISP_G"
-                  type="matrix"
-                  values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
-                  result="CH_G"
-                />
-                <feDisplacementMap
-                  in="SourceGraphic"
-                  in2="LENS_MAP"
-                  scale={scaleB}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                  result="DISP_B"
-                />
-                <feColorMatrix
-                  in="DISP_B"
-                  type="matrix"
-                  values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
-                  result="CH_B"
-                />
-                <feBlend in="CH_R" in2="CH_G" mode="screen" result="RG" />
-                <feBlend in="RG" in2="CH_B" mode="screen" />
-              </>
-            ) : (
-              <feDisplacementMap
-                in="SourceGraphic"
-                in2="LENS_MAP"
-                scale={displacementScale}
-                xChannelSelector="R"
-                yChannelSelector="G"
-              />
-            )}
-          </filter>
-        </defs>
-      </svg>
-      <div className="gk-lens-caustic" aria-hidden="true" />
-      <div className="gk-lens-rim" aria-hidden="true" />
-      <div className="gk-lens-content">{children}</div>
-    </div>
+      {children}
+    </LiquidGlass>
   );
 }

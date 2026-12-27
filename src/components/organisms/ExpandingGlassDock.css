@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Expanding Glass Dock V5 — iOS 26 Liquid Glass Pill + Detached Chat Orb
-   Safe on 360px–430px+ Viewports, Aligned with Floating Bottom-Right FAB
+   Liquid Glass Dock V6 — Auvalys / iOS 26 / quick-liquid Optics & Jelly Pill
+   Vector-Snell Refraction Capsule + Gliding Spring Droplet + Detached Chat Orb
    ========================================================================== */
 
 .gk-dock-bar {
@@ -51,20 +51,24 @@
   pointer-events: none !important;
 }
 
+.gk-dock-lgr-host {
+  border-radius: 999px;
+}
+
 .gk-dock-fallback {
   pointer-events: auto;
   width: 100%;
   height: 100%;
-  border-radius: 30px;
+  border-radius: 999px;
   background: linear-gradient(
     162deg,
     rgba(255, 255, 255, 0.34) 0%,
     rgba(255, 255, 255, 0.14) 50%,
     rgba(255, 255, 255, 0.24) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.68);
-  backdrop-filter: blur(18px) saturate(210%) brightness(1.04);
-  -webkit-backdrop-filter: blur(18px) saturate(210%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px) saturate(200%) brightness(1.04);
+  -webkit-backdrop-filter: blur(18px) saturate(200%) brightness(1.04);
   box-shadow:
     0 14px 32px -10px rgba(12, 32, 22, 0.24),
     inset 0 1.5px 2px rgba(255, 255, 255, 0.92),
@@ -73,68 +77,84 @@
 }
 
 .gk-dock {
+  position: relative;
   pointer-events: auto;
   width: 100%;
   height: 100%;
-  padding: 6px 8px;
-  border-radius: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  padding: 5px;
+  border-radius: 999px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: stretch;
   gap: 2px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Gliding spring + jelly-stretch Liquid Glass Droplet managed by quick-liquid `LiquidTabBar` */
+.gk-dock .ql-tab-indicator {
+  border-radius: 999px;
+  background: linear-gradient(
+    168deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(235, 246, 239, 0.78) 54%,
+    rgba(218, 237, 226, 0.88) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 5px 14px -4px rgba(24, 48, 38, 0.2),
+    0 1px 4px rgba(24, 48, 38, 0.08),
+    inset 0 1.5px 1px #ffffff,
+    inset 0 -1.5px 2px rgba(74, 116, 104, 0.15);
+  z-index: 1;
 }
 
 .gk-dock__item {
-  display: inline-flex;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 44px;
-  min-width: 42px;
-  padding: 0 8px;
-  border-radius: 22px;
-  color: var(--text-secondary);
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px;
+  border: none;
+  border-radius: 999px;
+  color: rgba(34, 54, 46, 0.72);
   background: transparent;
-  gap: 0;
+  cursor: pointer;
   transition:
-    background-color var(--dur-normal) var(--ease-spring),
-    color var(--dur-normal) var(--ease-spring),
-    padding var(--dur-normal) var(--ease-spring),
-    gap var(--dur-normal) var(--ease-spring),
+    color 180ms ease,
     transform var(--dur-fast) var(--ease-spring);
 }
 
 .gk-dock__item:active {
-  transform: scale(0.94);
+  transform: scale(0.92);
 }
 
 .gk-dock__item--active {
-  background: var(--gk-active-pill-fill);
-  border: 0.75px solid rgba(255, 255, 255, 0.92);
-  box-shadow:
-    0 4px 12px -4px rgba(24, 42, 34, 0.18),
-    inset 0 1px 0 #FFFFFF;
   color: var(--brand-forest);
-  padding: 0 13px;
-  gap: 6px;
 }
 
 .gk-dock__label {
-  display: inline-block;
-  font-size: 12px;
+  display: block;
+  font-family: var(--font-ui);
+  font-size: 10px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
-  max-width: 0;
-  opacity: 0;
-  transition:
-    max-width var(--dur-normal) var(--ease-spring),
-    opacity var(--dur-fast) ease;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  transition: font-weight 150ms ease, color 180ms ease;
 }
 
 .gk-dock__item--active .gk-dock__label {
-  max-width: 60px;
-  opacity: 1;
+  font-weight: 700;
 }
 
 /* Detached Circular Liquid Glass Chat Orb */
@@ -156,9 +176,9 @@
     rgba(255, 255, 255, 0.14) 50%,
     rgba(255, 255, 255, 0.24) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.68);
-  backdrop-filter: blur(18px) saturate(210%) brightness(1.04);
-  -webkit-backdrop-filter: blur(18px) saturate(210%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(18px) saturate(200%) brightness(1.04);
+  -webkit-backdrop-filter: blur(18px) saturate(200%) brightness(1.04);
   box-shadow:
     0 14px 32px -10px rgba(12, 32, 22, 0.24),
     inset 0 1.5px 2px rgba(255, 255, 255, 0.92),
@@ -179,11 +199,6 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform var(--dur-fast) var(--ease-spring);
-}
-
-.gk-dock-chat-btn:active {
-  transform: scale(0.92);
 }
 
 .gk-dock-chat-badge {
@@ -206,28 +221,17 @@
   z-index: 4;
 }
 
-/* Compact 360px–380px viewport safety so all 5 tabs + detached Chat orb fit cleanly */
 @media (max-width: 384px) {
   .gk-dock-bar {
     gap: 8px;
   }
 
   .gk-dock {
-    padding: 6px 6px;
+    padding: 4px;
     gap: 1px;
   }
 
-  .gk-dock__item {
-    min-width: 36px;
-    padding: 0 6px;
-  }
-
-  .gk-dock__item--active {
-    padding: 0 10px;
-    gap: 5px;
-  }
-
   .gk-dock__label {
-    font-size: 11.5px;
+    font-size: 9.5px;
   }
 }

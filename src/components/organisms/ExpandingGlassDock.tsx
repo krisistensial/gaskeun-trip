@@ -1,4 +1,11 @@
 import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
   Calendar,
   Home,
   Images,
@@ -7,10 +14,12 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
+import { LiquidTabBar } from 'quick-liquid';
 import { useHasActiveOverlay } from '../../context/OverlayContext';
 import { triggerFeedback } from '../../services/feedback';
 import type { DockTabId } from '../../types/trip';
 import { LiquidGlassSurface } from '../atoms/LiquidGlassSurface';
+import { hitTestDockTabIndex } from './dockPhysics';
 import './ExpandingGlassDock.css';
 
 interface DockItemConfig {
@@ -26,6 +35,8 @@ const DOCK_ITEMS: DockItemConfig[] = [
   { id: 'album', label: 'Album', Icon: Images },
   { id: 'prep', label: 'Prep', Icon: ListChecks },
 ];
+
+const LIQUID_TAB_SPRING = { stiffness: 360, damping: 23, mass: 0.95 };
 
 export interface ExpandingGlassDockProps {
   activeTab: DockTabId;
@@ -46,41 +57,199 @@ export function ExpandingGlassDock({
   const isDockHidden = hidden || hasOverlay;
   const isChatHidden = hasOverlay;
 
+  const navRef = useRef<HTMLElement | null>(null);
+  const tabBarRef = useRef<LiquidTabBar | null>(null);
+  const activeIndex = useMemo(() => {
+    const idx = DOCK_ITEMS.findIndex((item) => item.id === activeTab);
+    return idx >= 0 ? idx : 0;
+  }, [activeTab]);
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
+
+  const [scrubIndex, setScrubIndex] = useState<number | null>(null);
+  const scrubRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    active: boolean;
+    previewIndex: number;
+  }>({ pointerId: null, startX: 0, active: false, previewIndex: activeIndex });
+  const suppressClickUntilRef = useRef(0);
+
+  // Mount quick-liquid `LiquidTabBar` for spring + jelly-stretch droplet indicator
+  useEffect(() => {
+    const navEl = navRef.current;
+    if (!navEl) return;
+    const itemEls = Array.from(navEl.querySelectorAll<HTMLElement>('.gk-dock__item'));
+    if (itemEls.length === 0) return;
+
+    const bar = new LiquidTabBar(navEl, itemEls, {
+      orientation: 'horizontal',
+      stretch: 0.26,
+      spring: LIQUID_TAB_SPRING,
+      hoverFollower: false,
+      glass: false,
+    });
+    bar.selectImmediate(activeIndexRef.current);
+    tabBarRef.current = bar;
+
+    let alive = true;
+    const realign = () => {
+      if (alive) bar.selectImmediate(activeIndexRef.current);
+    };
+    document.fonts?.ready.then(realign).catch(() => {});
+
+    return () => {
+      alive = false;
+      bar.destroy();
+      tabBarRef.current = null;
+    };
+  }, []);
+
+  // Glide liquid droplet whenever active tab changes normally
+  useEffect(() => {
+    if (scrubRef.current.active) return;
+    tabBarRef.current?.select(activeIndex);
+  }, [activeIndex]);
+
+  // Clean up scrubbing if dock hides mid-gesture
+  useEffect(() => {
+    if (!isDockHidden) return;
+    if (scrubRef.current.pointerId !== null) {
+      scrubRef.current = {
+        pointerId: null,
+        startX: 0,
+        active: false,
+        previewIndex: activeIndexRef.current,
+      };
+      setScrubIndex(null);
+    }
+  }, [isDockHidden]);
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (isDockHidden || e.button > 0) return;
+    scrubRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      active: false,
+      previewIndex: activeIndex,
+    };
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const st = scrubRef.current;
+    if (st.pointerId !== e.pointerId || !navRef.current) return;
+
+    if (!st.active) {
+      if (Math.abs(e.clientX - st.startX) < 10) return;
+      st.active = true;
+      try {
+        navRef.current.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic test events without active pointer capture
+      }
+    }
+
+    const rect = navRef.current.getBoundingClientRect();
+    const nextIdx = hitTestDockTabIndex(e.clientX, rect.left, rect.width, DOCK_ITEMS.length);
+    if (nextIdx !== st.previewIndex) {
+      st.previewIndex = nextIdx;
+      setScrubIndex(nextIdx);
+      tabBarRef.current?.select(nextIdx);
+      triggerFeedback('tick');
+    }
+  };
+
+  const finishScrub = (e: ReactPointerEvent<HTMLElement>, commitSelection: boolean) => {
+    const st = scrubRef.current;
+    if (st.pointerId !== e.pointerId) return;
+    const wasScrubbing = st.active;
+    const targetIdx = st.previewIndex;
+
+    scrubRef.current = {
+      pointerId: null,
+      startX: 0,
+      active: false,
+      previewIndex: activeIndexRef.current,
+    };
+    setScrubIndex(null);
+
+    if (wasScrubbing) {
+      suppressClickUntilRef.current = Date.now() + 80;
+      try {
+        if (navRef.current?.hasPointerCapture(e.pointerId)) {
+          navRef.current.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      if (commitSelection) {
+        const nextItem = DOCK_ITEMS[targetIdx];
+        if (nextItem && targetIdx !== activeIndexRef.current) {
+          triggerFeedback('tap');
+          onChange(nextItem.id);
+        } else {
+          tabBarRef.current?.select(activeIndexRef.current);
+        }
+      } else {
+        tabBarRef.current?.select(activeIndexRef.current);
+      }
+    }
+  };
+
+  const visualActiveIndex = scrubIndex ?? activeIndex;
+
   return (
     <div className="gk-dock-bar">
-      {/* Main 5-Tab Expanding Liquid Glass Pill Dock */}
+      {/* Main 5-Tab Liquid Glass Capsule with quick-liquid Snell Refraction & Jelly Droplet */}
       <div
         data-tour="glass-dock"
         className={`gk-dock-pill-slot ${isDockHidden ? 'gk-dock-slot--hidden' : ''}`}
         aria-hidden={isDockHidden}
       >
         <LiquidGlassSurface
-          cornerRadius={30}
-          displacementScale={22}
-          bezelWidth={9}
-          chromaticAberration={0}
-          blurAmount={1.15}
-          saturation={190}
+          cornerRadius={999}
+          displacementScale={24}
+          bezelWidth={18}
+          thickness={20}
+          chromaticAberration={0.12}
+          blurAmount={3}
+          saturation={185}
+          tintOpacity={0.16}
+          edgeHighlight={0.94}
+          specularStrength={0.32}
+          fresnelPower={2.2}
+          elevation={1.15}
+          appearance="light"
           className="gk-dock-lgr-host"
           fallbackClassName="gk-dock-fallback"
         >
-          <nav className="gk-dock" aria-label="Main navigation">
-            {DOCK_ITEMS.map(({ id, label, Icon }) => {
-              const isActive = activeTab === id;
+          <nav
+            ref={navRef}
+            className="gk-dock"
+            aria-label="Main navigation"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={(e) => finishScrub(e, true)}
+            onPointerCancel={(e) => finishScrub(e, false)}
+          >
+            {DOCK_ITEMS.map(({ id, label, Icon }, idx) => {
+              const isSelected = activeTab === id;
+              const isVisualActive = visualActiveIndex === idx;
               return (
                 <button
                   key={id}
                   type="button"
                   tabIndex={isDockHidden ? -1 : 0}
-                  className={`gk-dock__item ${isActive ? 'gk-dock__item--active' : ''}`}
+                  className={`gk-dock__item ${isVisualActive ? 'gk-dock__item--active' : ''}`}
                   onClick={() => {
-                    if (!isActive) triggerFeedback('tap');
+                    if (Date.now() < suppressClickUntilRef.current) return;
+                    if (!isSelected) triggerFeedback('tap');
                     onChange(id);
                   }}
-                  aria-current={isActive ? 'page' : undefined}
+                  aria-current={isSelected ? 'page' : undefined}
                   aria-label={label}
                 >
-                  <Icon size={20} strokeWidth={1.8} />
+                  <Icon size={18.5} strokeWidth={isVisualActive ? 2.2 : 1.8} />
                   <span className="gk-dock__label">{label}</span>
                 </button>
               );
@@ -89,7 +258,7 @@ export function ExpandingGlassDock({
         </LiquidGlassSurface>
       </div>
 
-      {/* Detached Circular Liquid Glass Crew Chat Orb (Aligned right of Dock, stays accessible on Hero) */}
+      {/* Detached Circular Liquid Glass Crew Chat Orb with Liquid Press Squish */}
       {onOpenChat && (
         <div
           data-tour="home-chat"
@@ -99,10 +268,18 @@ export function ExpandingGlassDock({
           <LiquidGlassSurface
             cornerRadius={999}
             displacementScale={24}
-            bezelWidth={9}
-            chromaticAberration={0}
-            blurAmount={1.05}
-            saturation={195}
+            bezelWidth={16}
+            thickness={20}
+            chromaticAberration={0.13}
+            blurAmount={3}
+            saturation={190}
+            tintOpacity={0.16}
+            edgeHighlight={0.95}
+            specularStrength={0.34}
+            fresnelPower={2.2}
+            elevation={1.15}
+            appearance="light"
+            liquidPress={{ scale: 0.88, squish: 0.04 }}
             className="gk-dock-chat-lgr-host"
             fallbackClassName="gk-dock-chat-fallback"
           >
@@ -121,7 +298,7 @@ export function ExpandingGlassDock({
                 onOpenChat();
               }}
             >
-              <MessageCircle size={21} strokeWidth={1.9} />
+              <MessageCircle size={20.5} strokeWidth={1.95} />
             </button>
           </LiquidGlassSurface>
           {unreadChatCount > 0 && (
