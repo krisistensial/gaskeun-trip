@@ -208,18 +208,21 @@ export function ExpandingGlassDock({
       >
         <LiquidGlassSurface
           cornerRadius={999}
-          displacementScale={24}
-          bezelWidth={18}
-          thickness={20}
-          chromaticAberration={0.12}
-          blurAmount={3}
-          saturation={185}
-          tintOpacity={0.16}
-          edgeHighlight={0.94}
-          specularStrength={0.32}
-          fresnelPower={2.2}
-          elevation={1.15}
+          displacementScale={30}
+          bezelWidth={26}
+          thickness={24}
+          magnification={1.05}
+          chromaticAberration={0.18}
+          blurAmount={1.8}
+          saturation={190}
+          tintOpacity={0.11}
+          edgeHighlight={0.96}
+          specularStrength={0.42}
+          fresnelPower={2.0}
+          elevation={1.2}
           appearance="light"
+          hoverLighting
+          cursorTracking
           className="gk-dock-lgr-host"
           fallbackClassName="gk-dock-fallback"
         >
@@ -267,18 +270,21 @@ export function ExpandingGlassDock({
         >
           <LiquidGlassSurface
             cornerRadius={999}
-            displacementScale={24}
-            bezelWidth={16}
-            thickness={20}
-            chromaticAberration={0.13}
-            blurAmount={3}
-            saturation={190}
-            tintOpacity={0.16}
-            edgeHighlight={0.95}
-            specularStrength={0.34}
-            fresnelPower={2.2}
-            elevation={1.15}
+            displacementScale={30}
+            bezelWidth={22}
+            thickness={24}
+            magnification={1.06}
+            chromaticAberration={0.18}
+            blurAmount={1.8}
+            saturation={195}
+            tintOpacity={0.11}
+            edgeHighlight={0.96}
+            specularStrength={0.44}
+            fresnelPower={2.0}
+            elevation={1.2}
             appearance="light"
+            hoverLighting
+            cursorTracking
             liquidPress={{ scale: 0.88, squish: 0.04 }}
             className="gk-dock-chat-lgr-host"
             fallbackClassName="gk-dock-chat-fallback"

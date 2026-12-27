@@ -114,10 +114,11 @@ export interface LiquidGlassSurfaceProps {
   displacementScale?: number;
   bezelWidth?: number;
   thickness?: number;
-  /** Chromatic edge dispersion intensity (0..1, e.g. 0.12 for subtle prismatic bezel rim) */
+  magnification?: number;
+  /** Chromatic edge dispersion intensity (0..1, e.g. 0.16 for subtle prismatic bezel rim) */
   chromaticAberration?: number;
   blurAmount?: number;
-  /** Saturation multiplier or percentage (accepts e.g. 1.8 or 180) */
+  /** Saturation multiplier or percentage (accepts e.g. 1.85 or 185) */
   saturation?: number;
   tintOpacity?: number;
   edgeHighlight?: number;
@@ -128,6 +129,7 @@ export interface LiquidGlassSurfaceProps {
   quality?: GlassQuality;
   liquidPress?: boolean | { scale?: number; squish?: number };
   hoverLighting?: boolean;
+  cursorTracking?: boolean;
   className?: string;
   fallbackClassName?: string;
   style?: CSSProperties;
@@ -143,26 +145,29 @@ export function normalizeSaturationRatio(saturation = 180): number {
  * - Vector Snell's Law refraction & curved bezel LUT
  * - Delicate RGB edge dispersion at the curved rim
  * - Conic Fresnel specular catchlight tuned for GASKEUN!'s bright Matcha canvas
- * - Automatic CSS frost fallback outside Chromium / under reduced motion
+ * - Keeps host element free of `backdrop-filter` / opaque fills so inner `.ql-lens`
+ *   samples and bends the live page backdrop without Chromium compositor blocking
  */
 export function LiquidGlassSurface({
   children,
   cornerRadius = 30,
-  displacementScale = 24,
-  bezelWidth = 18,
-  thickness = 20,
-  chromaticAberration = 0.12,
-  blurAmount = 3,
-  saturation = 180,
-  tintOpacity = 0.16,
-  edgeHighlight = 0.94,
-  specularStrength = 0.32,
-  fresnelPower = 2.2,
+  displacementScale = 28,
+  bezelWidth = 24,
+  thickness = 24,
+  magnification = 1.04,
+  chromaticAberration = 0.16,
+  blurAmount = 2,
+  saturation = 185,
+  tintOpacity = 0.1,
+  edgeHighlight = 0.95,
+  specularStrength = 0.38,
+  fresnelPower = 2.0,
   elevation = 1.15,
   appearance = 'light',
   quality = 'high',
   liquidPress,
   hoverLighting = false,
+  cursorTracking = false,
   className = '',
   fallbackClassName = '',
   style,
@@ -182,22 +187,24 @@ export function LiquidGlassSurface({
       borderRadius: cornerRadius,
       blur: blurAmount,
       saturation: normalizeSaturationRatio(saturation),
-      tint: '255, 255, 255',
+      tint: '250, 253, 251',
       tintOpacity,
       backdropLuminance: appearance === 'dark' ? 0.18 : 0.72,
       refractionStrength: displacementScale,
       bezelWidth,
       thickness,
-      ior: 1.5,
+      magnification,
+      ior: 1.52,
       chromaticAberration,
       dispersionMode: chromaticAberration > 0 ? 'exact' : 'auto',
-      lightAngle: -36,
+      lightAngle: -38,
       edgeHighlight,
       specularStrength,
       fresnelPower,
       elevation,
       quality,
       hoverLighting,
+      cursorTracking,
       refractionMode: canUseSvgLiquidGlass() ? 'auto' : 'css',
       respectPreferences: true,
     }),
@@ -207,11 +214,13 @@ export function LiquidGlassSurface({
       blurAmount,
       chromaticAberration,
       cornerRadius,
+      cursorTracking,
       displacementScale,
       edgeHighlight,
       elevation,
       fresnelPower,
       hoverLighting,
+      magnification,
       quality,
       saturation,
       specularStrength,
@@ -228,9 +237,12 @@ export function LiquidGlassSurface({
     );
   }
 
+  // IMPORTANT: Never merge `fallbackClassName` onto the `<LiquidGlass>` host!
+  // Fallback CSS classes set `backdrop-filter: blur(...)` on the outer host, which
+  // blocks Chromium from compositing `.ql-lens`'s inner `backdrop-filter: url(#...)`.
   return (
     <LiquidGlass
-      className={`gk-lens-host ${fallbackClassName} ${className}`.trim()}
+      className={`gk-lens-host ${className}`.trim()}
       config={glassConfig}
       liquidPress={liquidPress}
       style={style}
