@@ -208,18 +208,18 @@ export function ExpandingGlassDock({
       >
         <LiquidGlassSurface
           cornerRadius={999}
-          displacementScale={20}
-          bezelWidth={10}
-          thickness={12}
+          displacementScale={0}
+          bezelWidth={14}
+          thickness={14}
           magnification={1}
-          chromaticAberration={0.14}
-          blurAmount={0.6}
-          saturation={155}
-          tintOpacity={0.05}
-          edgeHighlight={0.96}
-          specularStrength={0.38}
+          chromaticAberration={0}
+          blurAmount={14}
+          saturation={210}
+          tintOpacity={0.035}
+          edgeHighlight={0.94}
+          specularStrength={0.36}
           fresnelPower={2.2}
-          elevation={1.1}
+          elevation={1.2}
           appearance="light"
           hoverLighting
           cursorTracking
@@ -270,18 +270,18 @@ export function ExpandingGlassDock({
         >
           <LiquidGlassSurface
             cornerRadius={999}
-            displacementScale={20}
-            bezelWidth={10}
-            thickness={12}
+            displacementScale={0}
+            bezelWidth={14}
+            thickness={14}
             magnification={1}
-            chromaticAberration={0.14}
-            blurAmount={0.6}
-            saturation={155}
-            tintOpacity={0.05}
-            edgeHighlight={0.96}
-            specularStrength={0.4}
+            chromaticAberration={0}
+            blurAmount={14}
+            saturation={210}
+            tintOpacity={0.035}
+            edgeHighlight={0.94}
+            specularStrength={0.38}
             fresnelPower={2.2}
-            elevation={1.1}
+            elevation={1.2}
             appearance="light"
             hoverLighting
             cursorTracking
